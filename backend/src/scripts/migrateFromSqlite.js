@@ -102,8 +102,8 @@ async function main() {
           if (!newProjectId) continue;
           const res = await client.query(
             `INSERT INTO git_repositories
-               (user_id, project_id, name, repo_url, branch, auth_type, encrypted_token, author_emails, last_synced_hash, last_synced_at, is_active, created_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+               (user_id, project_id, name, repo_url, branch, auth_type, auth_username, encrypted_token, author_emails, last_synced_hash, last_synced_at, is_active, created_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
              RETURNING id`,
             [
               uid,
@@ -112,6 +112,7 @@ async function main() {
               r.repo_url,
               r.branch || 'main',
               r.auth_type || 'none',
+              r.auth_username || null,
               r.encrypted_token || null,
               r.author_emails || '',
               r.last_synced_hash || null,
@@ -384,6 +385,39 @@ async function main() {
           );
         }
         console.log(`  ✓ daily_log_notes: ${rows.length} รายการ`);
+      }
+
+      // 13. Weekly Polished Reports (AI-polished weekly reports)
+      if (tableExists(sqlite, 'weekly_polished_reports')) {
+        const rows = sqlite.prepare('SELECT * FROM weekly_polished_reports ORDER BY id ASC').all();
+        let migrated = 0;
+        for (const r of rows) {
+          const mappedProjectId =
+            r.project_id && Number(r.project_id) > 0 ? projectMap.get(Number(r.project_id)) || 0 : 0;
+          await client.query(
+            `INSERT INTO weekly_polished_reports
+               (user_id, week_start, week_end, project_id, include_sunday, source_hash, selected_ids_json, headline, days_json, overall_note, model_used, created_at, updated_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+             ON CONFLICT (user_id, week_start, project_id, include_sunday) DO NOTHING`,
+            [
+              uid,
+              r.week_start,
+              r.week_end,
+              mappedProjectId,
+              Boolean(r.include_sunday),
+              r.source_hash,
+              r.selected_ids_json || '[]',
+              r.headline || '',
+              r.days_json || '[]',
+              r.overall_note || '',
+              r.model_used || null,
+              safeTimestamp(r.created_at),
+              safeTimestamp(r.updated_at),
+            ]
+          );
+          migrated += 1;
+        }
+        console.log(`  ✓ weekly_polished_reports: ${migrated} รายการ`);
       }
     });
 

@@ -4,8 +4,26 @@
 
 @layer base {
   body {
-    font-family: 'Noto Sans Thai', Inter, system-ui, sans-serif;
+    font-family: 'Bai Jamjuree', Inter, system-ui, sans-serif;
     padding-bottom: env(safe-area-inset-bottom);
+  }
+
+
+  /* Prevent native date/time inputs from overflowing flex/grid cells on desktop & iOS Safari */
+  input[type='date'],
+  input[type='time'],
+  input[type='month'] {
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+    -webkit-appearance: none;
+    appearance: none;
+    background-color: #ffffff;
+  }
+
+  input[type='date']::-webkit-date-and-time-value,
+  input[type='time']::-webkit-date-and-time-value {
+    text-align: left;
   }
 
   /* Prevent iOS Safari auto-zoom on inputs smaller than 16px */

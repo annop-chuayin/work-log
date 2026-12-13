@@ -2,6 +2,7 @@ import { z } from 'zod';
 import {
   createRepository,
   deleteRepository,
+  getRepositoryById,
   listRepositories,
   listSyncLogs,
   updateRepository,
@@ -19,7 +20,9 @@ const createRepoSchema = z.object({
   repo_url: z.string().min(1).max(1000),
   branch: z.string().min(1).max(100).optional().default('main'),
   auth_type: z.enum(['none', 'token', 'ssh']).optional().default('none'),
+  auth_username: z.string().max(200).nullable().optional(),
   token: z.string().max(1000).nullable().optional(),
+  copy_token_from_repo_id: z.coerce.number().int().positive().nullable().optional(),
   author_emails: z.string().min(1).max(1000),
   is_active: z.boolean().optional().default(true),
 });
@@ -30,16 +33,23 @@ const updateRepoSchema = z.object({
   repo_url: z.string().min(1).max(1000).optional(),
   branch: z.string().min(1).max(100).optional(),
   auth_type: z.enum(['none', 'token', 'ssh']).optional(),
+  auth_username: z.string().max(200).nullable().optional(),
   token: z.string().max(1000).nullable().optional(),
+  clear_token: z.boolean().optional(),
+  copy_token_from_repo_id: z.coerce.number().int().positive().nullable().optional(),
   author_emails: z.string().min(1).max(1000).optional(),
   is_active: z.boolean().optional(),
 });
 
 const testPreviewSchema = z.object({
+  repository_id: z.coerce.number().int().positive().nullable().optional(),
   repo_url: z.string().min(1).max(1000),
   branch: z.string().min(1).max(100).optional().default('main'),
   auth_type: z.enum(['none', 'token', 'ssh']).optional().default('none'),
+  auth_username: z.string().max(200).nullable().optional(),
   token: z.string().max(1000).nullable().optional(),
+  clear_token: z.boolean().optional(),
+  copy_token_from_repo_id: z.coerce.number().int().positive().nullable().optional(),
 });
 
 const syncBodySchema = z.object({
@@ -100,14 +110,46 @@ export async function repositoryRoutes(fastify) {
     if (!parsed.success) {
       return reply.code(400).send({ error: 'Invalid connection test payload' });
     }
+    let encryptedToken = null;
+    let authUsername = parsed.data.auth_username ? parsed.data.auth_username.trim() : null;
+    if (parsed.data.auth_type === 'token' || parsed.data.auth_type === 'ssh') {
+      if (parsed.data.clear_token) {
+        encryptedToken = null;
+      } else if (parsed.data.token) {
+        encryptedToken = encryptSecret(parsed.data.token);
+      } else if (parsed.data.copy_token_from_repo_id) {
+        const src = await getRepositoryById(
+          request.user.userId,
+          parsed.data.copy_token_from_repo_id,
+          { includeSecret: true }
+        );
+        if (!src || !src.encrypted_token) {
+          return reply.code(400).send({ error: 'Repository ต้นทางยังไม่ได้บันทึก Token/Password ไว้' });
+        }
+        encryptedToken = src.encrypted_token;
+        if (!authUsername && src.auth_username) {
+          authUsername = src.auth_username;
+        }
+      } else if (parsed.data.repository_id) {
+        const existing = await getRepositoryById(
+          request.user.userId,
+          parsed.data.repository_id,
+          { includeSecret: true }
+        );
+        if (existing) {
+          encryptedToken = existing.encrypted_token || null;
+          if (!authUsername && existing.auth_username) {
+            authUsername = existing.auth_username;
+          }
+        }
+      }
+    }
     const tempRepo = {
       repo_url: parsed.data.repo_url,
       branch: parsed.data.branch,
       auth_type: parsed.data.auth_type,
-      encrypted_token:
-        parsed.data.auth_type === 'token' && parsed.data.token
-          ? encryptSecret(parsed.data.token)
-          : null,
+      auth_username: authUsername,
+      encrypted_token: encryptedToken,
     };
     return testRepositoryConnection(request.user.userId, tempRepo);
   });

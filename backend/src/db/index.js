@@ -1,6 +1,7 @@
 import pg from 'pg';
 import crypto from 'node:crypto';
 import { env } from '../config/env.js';
+import { encryptSecret } from '../utils/crypto.js';
 
 const { Pool } = pg;
 
@@ -20,6 +21,12 @@ function hashInitialPassword(password) {
   const salt = crypto.randomBytes(16).toString('hex');
   const hash = crypto.scryptSync(String(password), salt, 64).toString('hex');
   return `scrypt:${salt}:${hash}`;
+}
+
+function buildKeyPrefix(rawKey) {
+  const s = String(rawKey || '').trim();
+  if (s.length <= 10) return '****';
+  return `${s.slice(0, 6)}...${s.slice(-4)}`;
 }
 
 export async function initDatabase(connectionString = env.databaseUrl, options = {}) {
@@ -95,6 +102,7 @@ export async function initDatabase(connectionString = env.databaseUrl, options =
       repo_url TEXT NOT NULL,
       branch VARCHAR(100) NOT NULL DEFAULT 'main',
       auth_type VARCHAR(20) NOT NULL DEFAULT 'none' CHECK (auth_type IN ('none', 'token', 'ssh')),
+      auth_username VARCHAR(200),
       encrypted_token TEXT,
       author_emails TEXT NOT NULL,
       local_cache_path TEXT,
@@ -103,6 +111,7 @@ export async function initDatabase(connectionString = env.databaseUrl, options =
       is_active BOOLEAN NOT NULL DEFAULT TRUE,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+    ALTER TABLE git_repositories ADD COLUMN IF NOT EXISTS auth_username VARCHAR(200);
     CREATE INDEX IF NOT EXISTS idx_git_repositories_user ON git_repositories(user_id);
 
     CREATE TABLE IF NOT EXISTS work_items (
@@ -166,6 +175,25 @@ export async function initDatabase(connectionString = env.databaseUrl, options =
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
     CREATE INDEX IF NOT EXISTS idx_weekly_digests_user ON weekly_digests(user_id, id DESC);
+
+    CREATE TABLE IF NOT EXISTS weekly_polished_reports (
+      id SERIAL PRIMARY KEY,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      week_start VARCHAR(10) NOT NULL,
+      week_end VARCHAR(10) NOT NULL,
+      project_id INTEGER NOT NULL DEFAULT 0,
+      include_sunday BOOLEAN NOT NULL DEFAULT FALSE,
+      source_hash VARCHAR(64) NOT NULL,
+      selected_ids_json TEXT NOT NULL,
+      headline TEXT NOT NULL DEFAULT '',
+      days_json TEXT NOT NULL,
+      overall_note TEXT NOT NULL DEFAULT '',
+      model_used VARCHAR(100),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      UNIQUE (user_id, week_start, project_id, include_sunday)
+    );
+    CREATE INDEX IF NOT EXISTS idx_weekly_polished_user_week ON weekly_polished_reports(user_id, week_start);
 
     CREATE TABLE IF NOT EXISTS fcm_tokens (
       id SERIAL PRIMARY KEY,
@@ -262,6 +290,7 @@ export async function initDatabase(connectionString = env.databaseUrl, options =
   `);
 
   // Bootstrap initial admin user if users table is empty
+  let primaryAdminId = null;
   const { rows: countRows } = await pool.query('SELECT COUNT(*)::int AS cnt FROM users');
   if ((countRows[0]?.cnt || 0) === 0) {
     const adminUsername = String(env.authUsername || 'admin').trim().toLowerCase();
@@ -272,8 +301,40 @@ export async function initDatabase(connectionString = env.databaseUrl, options =
        RETURNING id`,
       [adminUsername, 'Administrator', adminPasswordHash]
     );
-    const adminId = inserted[0].id;
-    await seedDefaultCategoriesForUser(adminId, pool);
+    primaryAdminId = inserted[0].id;
+    await seedDefaultCategoriesForUser(primaryAdminId, pool);
+  } else {
+    const { rows: adminRows } = await pool.query(
+      `SELECT id FROM users WHERE role = 'admin' AND is_active = TRUE ORDER BY id ASC LIMIT 1`
+    );
+    primaryAdminId = adminRows[0]?.id || null;
+  }
+
+  // Bind any pre-existing startup env keys (WEBHOOK_API_KEY / GEMINI_API_KEY) strictly to primary Admin (user_id=1)
+  if (primaryAdminId) {
+    const rawWebhookKey = String(env.webhookApiKey || '').trim();
+    if (rawWebhookKey) {
+      const keyHash = crypto.createHash('sha256').update(rawWebhookKey).digest('hex');
+      const keyPrefix = buildKeyPrefix(rawWebhookKey);
+      await pool.query(
+        `INSERT INTO user_webhook_keys (user_id, name, key_prefix, key_hash, is_active)
+         VALUES ($1, $2, $3, $4, TRUE)
+         ON CONFLICT (key_hash) DO NOTHING`,
+        [primaryAdminId, 'Legacy Env Webhook Key', keyPrefix, keyHash]
+      );
+    }
+
+    const rawAdminGeminiKey = String(env.initialAdminGeminiApiKey || '').trim();
+    if (rawAdminGeminiKey) {
+      await pool.query(
+        `UPDATE users
+         SET encrypted_gemini_api_key = $1,
+             gemini_key_prefix = $2,
+             updated_at = NOW()
+         WHERE id = $3 AND encrypted_gemini_api_key IS NULL`,
+        [encryptSecret(rawAdminGeminiKey), buildKeyPrefix(rawAdminGeminiKey), primaryAdminId]
+      );
+    }
   }
 
   return pool;

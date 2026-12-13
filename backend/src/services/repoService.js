@@ -9,6 +9,7 @@ function mapPublicRepo(row) {
   const { encrypted_token, ...rest } = row;
   return {
     ...rest,
+    auth_username: row.auth_username || null,
     has_token: Boolean(encrypted_token),
     is_active: Boolean(row.is_active),
   };
@@ -36,9 +37,58 @@ export async function getRepositoryById(userId, id, { includeSecret = false } = 
   );
   if (!row) return null;
   if (includeSecret) {
-    return { ...row, is_active: Boolean(row.is_active), has_token: Boolean(row.encrypted_token) };
+    return {
+      ...row,
+      auth_username: row.auth_username || null,
+      is_active: Boolean(row.is_active),
+      has_token: Boolean(row.encrypted_token),
+    };
   }
   return mapPublicRepo(row);
+}
+
+async function resolveAuthCredentials(
+  userId,
+  {
+    auth_type,
+    auth_username,
+    token,
+    clear_token = false,
+    copy_token_from_repo_id,
+    existingAuthUsername = null,
+    existingEncryptedToken = null,
+  }
+) {
+  if (auth_type === 'none') {
+    return { authUsername: null, encryptedToken: null };
+  }
+
+  let nextUsername =
+    auth_username !== undefined
+      ? String(auth_username || '').trim() || null
+      : existingAuthUsername || null;
+
+  let nextEncryptedToken = existingEncryptedToken;
+  if (clear_token) {
+    nextEncryptedToken = null;
+  } else if (token) {
+    nextEncryptedToken = encryptSecret(token);
+  } else if (copy_token_from_repo_id) {
+    const source = await getRepositoryById(userId, copy_token_from_repo_id, {
+      includeSecret: true,
+    });
+    if (!source || !source.encrypted_token) {
+      const err = new Error('Repository ต้นทางยังไม่ได้บันทึก Token/Password ไว้');
+      err.statusCode = 400;
+      throw err;
+    }
+    nextEncryptedToken = source.encrypted_token;
+    if (!nextUsername && source.auth_username) {
+      nextUsername = source.auth_username;
+    }
+  }
+
+  return { authUsername: nextUsername, encryptedToken: nextEncryptedToken };
 }
 
 export async function createRepository(
@@ -49,7 +99,9 @@ export async function createRepository(
     repo_url,
     branch = 'main',
     auth_type = 'none',
+    auth_username = null,
     token = null,
+    copy_token_from_repo_id = null,
     author_emails,
     is_active = true,
   }
@@ -64,11 +116,17 @@ export async function createRepository(
     throw err;
   }
 
-  const encryptedToken = auth_type === 'token' && token ? encryptSecret(token) : null;
+  const { authUsername, encryptedToken } = await resolveAuthCredentials(userId, {
+    auth_type,
+    auth_username,
+    token,
+    copy_token_from_repo_id,
+  });
+
   const inserted = await queryOne(
     `INSERT INTO git_repositories
-       (user_id, project_id, name, repo_url, branch, auth_type, encrypted_token, author_emails, is_active)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+       (user_id, project_id, name, repo_url, branch, auth_type, auth_username, encrypted_token, author_emails, is_active)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
      RETURNING id`,
     [
       Number(userId),
@@ -77,6 +135,7 @@ export async function createRepository(
       repo_url.trim(),
       branch.trim() || 'main',
       auth_type,
+      authUsername,
       encryptedToken,
       author_emails.trim(),
       Boolean(is_active),
@@ -100,25 +159,29 @@ export async function updateRepository(userId, id, data) {
   if (!existing) return null;
 
   const nextAuthType = data.auth_type ?? existing.auth_type;
-  let nextEncryptedToken = existing.encrypted_token;
-
-  if (nextAuthType !== 'token') {
-    nextEncryptedToken = null;
-  } else if (data.token !== undefined && data.token !== '') {
-    nextEncryptedToken = encryptSecret(data.token);
-  }
+  const { authUsername: nextAuthUsername, encryptedToken: nextEncryptedToken } =
+    await resolveAuthCredentials(userId, {
+      auth_type: nextAuthType,
+      auth_username: data.auth_username,
+      token: data.token,
+      clear_token: Boolean(data.clear_token),
+      copy_token_from_repo_id: data.copy_token_from_repo_id,
+      existingAuthUsername: existing.auth_username,
+      existingEncryptedToken: existing.encrypted_token,
+    });
 
   await query(
     `UPDATE git_repositories
      SET project_id = $1, name = $2, repo_url = $3, branch = $4, auth_type = $5,
-         encrypted_token = $6, author_emails = $7, is_active = $8
-     WHERE id = $9 AND user_id = $10`,
+         auth_username = $6, encrypted_token = $7, author_emails = $8, is_active = $9
+     WHERE id = $10 AND user_id = $11`,
     [
       data.project_id !== undefined ? Number(data.project_id) : existing.project_id,
       data.name !== undefined ? data.name.trim() : existing.name,
       data.repo_url !== undefined ? data.repo_url.trim() : existing.repo_url,
       data.branch !== undefined ? data.branch.trim() : existing.branch,
       nextAuthType,
+      nextAuthUsername,
       nextEncryptedToken,
       data.author_emails !== undefined ? data.author_emails.trim() : existing.author_emails,
       data.is_active !== undefined ? Boolean(data.is_active) : existing.is_active,

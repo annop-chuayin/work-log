@@ -31,7 +31,10 @@ export const env = {
     process.env.APP_ENCRYPTION_KEY ||
     'dev-fallback-session-secret-change-in-production',
   sessionTtlHours: Number(process.env.SESSION_TTL_HOURS || 168),
-  // v2 enforces BYOK per-user Gemini API Key; global key is intentionally removed
+  // v2 enforces BYOK per-user Gemini API Key; global fallback is intentionally removed.
+  // Optional legacy env keys are seeded ONLY onto the primary admin (user_id=1) on bootstrap/migration.
+  initialAdminGeminiApiKey: process.env.GEMINI_API_KEY || '',
+  webhookApiKey: process.env.WEBHOOK_API_KEY || '',
   geminiModel: process.env.GEMINI_MODEL || 'gemini-3.6-flash',
   geminiLiteModel: process.env.GEMINI_LITE_MODEL || 'gemini-3.5-flash-lite',
   geminiReviewModel: process.env.GEMINI_REVIEW_MODEL || '',
@@ -47,6 +50,7 @@ export const env = {
   lokiUrl: process.env.LOKI_URL || process.env.LOKI_BASE_URL || 'http://loki:3100',
   lokiBaseUrl: process.env.LOKI_BASE_URL || process.env.LOKI_URL || 'http://loki.monitoring.svc.cluster.local:3100',
   lokiQuery: process.env.LOKI_QUERY || '{container="eqm-app"}',
+  osLokiQuery: process.env.OS_LOKI_QUERY || '{job="os-logs"}',
   lokiTimeoutMs: Number(process.env.LOKI_TIMEOUT_MS || 30000),
   lokiLimit: Number(process.env.LOKI_LIMIT || 50000),
   lokiAiModel: process.env.LOKI_AI_MODEL || 'gemini-3.8-flash',

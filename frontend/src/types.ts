@@ -28,6 +28,7 @@ export interface GitRepository {
   repo_url: string;
   branch: string;
   auth_type: 'none' | 'token' | 'ssh';
+  auth_username?: string | null;
   has_token: boolean;
   author_emails: string;
   local_cache_path: string | null;
@@ -218,6 +219,75 @@ export interface WorkCalendarResponse {
   max_span_days: number;
   days: CalendarDayBucket[];
   items: CalendarWorkItem[];
+}
+
+export interface WeeklyDigestRecord {
+  id: number;
+  digest_date: string;
+  start_date: string;
+  end_date: string;
+  summary_text: string;
+  item_count: number;
+  model_used: string | null;
+  created_at: string;
+}
+
+export interface WeeklyProjectBreakdown {
+  project_id: number | null;
+  project_name: string;
+  project_color: string;
+  count: number;
+  pct: number;
+}
+
+export interface PolishedBullet {
+  project_name: string;
+  project_color: string;
+  text: string;
+}
+
+export interface PolishedDay {
+  date: string;
+  bullets: PolishedBullet[];
+}
+
+export interface WeeklyPolishedReport {
+  id: number;
+  week_start: string;
+  week_end: string;
+  project_id: number | null;
+  include_sunday: boolean;
+  source_hash: string;
+  selected_ids: number[];
+  headline: string;
+  days: PolishedDay[];
+  overall_note: string;
+  model_used: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface WeeklyOverviewResponse {
+  week_start: string;
+  week_end: string;
+  include_sunday: boolean;
+  has_sunday_items: boolean;
+  auto_span: boolean;
+  max_span_days: number;
+  kpis: {
+    total_items: number;
+    active_days: number;
+    project_count: number;
+    git_count: number;
+    manual_count: number;
+    pinned_count: number;
+    blocker_count: number;
+  };
+  by_project: WeeklyProjectBreakdown[];
+  days: CalendarDayBucket[];
+  items: CalendarWorkItem[];
+  weekly_digest: WeeklyDigestRecord | null;
+  polished_report: WeeklyPolishedReport | null;
 }
 
 export type CommitRiskLevel = 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';

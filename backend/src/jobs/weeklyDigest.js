@@ -1,17 +1,25 @@
 import { env, validateEnv } from '../config/env.js';
 import { closeDatabase, initDatabase } from '../db/index.js';
-import { runWeeklyDigestAllUsers } from '../services/weeklyDigestService.js';
+import { getPrimaryAdminUser } from '../services/userService.js';
+import { runWeeklyDigestForUser } from '../services/weeklyDigestService.js';
 
 async function main() {
   validateEnv();
   await initDatabase(env.databaseUrl);
 
+  const admin = await getPrimaryAdminUser();
+  if (!admin) {
+    throw new Error('No active primary admin user found for weekly digest.');
+  }
+
   const sinceDays = Number(process.env.DIGEST_SINCE_DAYS || 7);
   const syncFirst = process.env.DIGEST_SYNC_FIRST !== 'false';
   const sendFcm = process.env.DIGEST_SEND_FCM !== 'false';
 
-  const results = await runWeeklyDigestAllUsers({ sinceDays, syncFirst, sendFcm });
-  console.log(`[Weekly Digest] Completed for ${results.length} user(s).`);
+  const result = await runWeeklyDigestForUser(admin.id, { sinceDays, syncFirst, sendFcm });
+  console.log(
+    `[Weekly Digest] Completed for primary admin @${admin.username} (id=${admin.id}, skipped=${result.skipped}, items=${result.item_count}).`
+  );
 }
 
 main()
