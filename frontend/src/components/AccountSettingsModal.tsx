@@ -11,6 +11,11 @@ import {
   Trash2,
   User,
   Users,
+  BellRing,
+  ChevronDown,
+  ChevronUp,
+  Send,
+  Terminal,
   Webhook,
   X,
 } from 'lucide-react';
@@ -52,6 +57,10 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
   const [newWhName, setNewWhName] = useState('');
   const [newRawWhKey, setNewRawWhKey] = useState<{ name: string; raw_key: string } | null>(null);
   const [copiedWh, setCopiedWh] = useState(false);
+  const [whSnippetTab, setWhSnippetTab] = useState<'curl' | 'node' | 'python' | 'grafana'>('curl');
+  const [copiedWhId, setCopiedWhId] = useState<string>('');
+  const [showWhGuide, setShowWhGuide] = useState(true);
+  const [testingWh, setTestingWh] = useState(false);
 
   // Admin Users
   const [allUsers, setAllUsers] = useState<UserProfile[]>([]);
@@ -379,118 +388,320 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
             </div>
           )}
 
-          {tab === 'webhooks' && (
-            <div className="space-y-4">
-              <p className="text-xs text-slate-600">
-                สร้าง Webhook Key ส่วนตัวสำหรับเชื่อมต่อ Grafana Alert หรือแจ้งเตือนภายนอก — ระบบจะส่งแจ้งเตือนและ Push Notification เข้าเฉพาะบัญชี <strong>@{user.username}</strong> เท่านั้น
-              </p>
+          {tab === 'webhooks' && (() => {
+            const sampleKey = newRawWhKey?.raw_key || 'wl_wh_YOUR_WEBHOOK_KEY';
+            const notifyUrl = `${origin}/api/webhooks/notify`;
+            const grafanaUrl = `${origin}/api/webhooks/grafana`;
+            const copyText = async (id: string, value: string) => {
+              await navigator.clipboard.writeText(value);
+              setCopiedWhId(id);
+              setTimeout(() => setCopiedWhId(''), 1800);
+            };
+            const snippets: Record<'curl' | 'node' | 'python' | 'grafana', { label: string; code: string }> = {
+              curl: {
+                label: 'cURL',
+                code: `curl -X POST "${notifyUrl}" \
+  -H "Content-Type: application/json" \
+  -H "X-Webhook-Key: ${sampleKey}" \
+  -d '{"title":"Deploy สำเร็จ","message":"บริการ API อัปเดตเวอร์ชันใหม่แล้ว","source":"ci-cd"}'`,
+              },
+              node: {
+                label: 'Node.js',
+                code: `await fetch("${notifyUrl}", {
+  method: "POST",
+  headers: {
+    "Content-Type": "application/json",
+    "X-Webhook-Key": "${sampleKey}",
+  },
+  body: JSON.stringify({
+    title: "Backup เสร็จสิ้น",
+    message: "สำรองฐานข้อมูลประจำวันเรียบร้อย",
+    source: "cron-backup",
+  }),
+});`,
+              },
+              python: {
+                label: 'Python',
+                code: `import requests
 
-              {newRawWhKey && (
-                <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 space-y-2">
-                  <p className="text-xs font-semibold text-emerald-900">
-                    สร้างคีย์ &quot;{newRawWhKey.name}&quot; สำเร็จ (คัดลอกเก็บไว้ตอนนี้ ระบบแสดงครั้งเดียว)
-                  </p>
-                  <div className="flex items-center gap-2">
-                    <code className="flex-1 px-2.5 py-1.5 rounded bg-white border border-emerald-200 text-xs font-mono break-all">
-                      {newRawWhKey.raw_key}
-                    </code>
+requests.post(
+    "${notifyUrl}",
+    headers={"X-Webhook-Key": "${sampleKey}"},
+    json={
+        "title": "Job เสร็จสมบูรณ์",
+        "message": "ประมวลผลข้อมูลรอบดึกเรียบร้อย",
+        "source": "python-worker",
+    },
+    timeout=10,
+)`,
+              },
+              grafana: {
+                label: 'Grafana',
+                code: `# ใน Grafana > Alerting > Contact points > เลือก Type: Webhook
+URL: ${grafanaUrl}?key=${sampleKey}
+HTTP Method: POST
+
+# (หรือใส่ Header แทน query ?key=)
+# Header Name: X-Webhook-Key
+# Header Value: ${sampleKey}`,
+              },
+            };
+
+            const handleTestWebhookPush = async () => {
+              setTestingWh(true);
+              setNotice(null);
+              try {
+                const res = await api.testWebhookNotification();
+                const pushSent = res.push?.sent_count || 0;
+                setNotice({
+                  ok: true,
+                  text:
+                    pushSent > 0
+                      ? `ส่งแจ้งเตือนทดสอบเข้าแอปและ Push (${pushSent} อุปกรณ์) สำเร็จแล้ว`
+                      : 'ส่งแจ้งเตือนทดสอบเข้ากล่องข้อความในแอปแล้ว (หากต้องการเด้งบนมือถือ กรุณาเปิดรับแจ้งเตือน Push)',
+                });
+              } catch (err) {
+                setNotice({
+                  ok: false,
+                  text: err instanceof Error ? err.message : 'ส่งแจ้งเตือนทดสอบไม่สำเร็จ',
+                });
+              } finally {
+                setTestingWh(false);
+              }
+            };
+
+            return (
+              <div className="space-y-4">
+                {/* Use-case summary + quick test button */}
+                <div className="p-3.5 rounded-xl bg-indigo-50/70 border border-indigo-200/80 space-y-2.5">
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                    <div className="space-y-0.5">
+                      <h3 className="text-xs font-semibold text-indigo-950 flex items-center gap-1.5">
+                        <BellRing className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                        Webhook แจ้งเตือนส่วนตัว (@{user.username})
+                      </h3>
+                      <p className="text-[11px] text-indigo-900/80 leading-relaxed">
+                        ใช้ส่งแจ้งเตือนจากสคริปต์/เซิร์ฟเวอร์ภายนอกเข้าบัญชีของคุณโดยตรง (ไม่ปนกับผู้ใช้อื่น):
+                      </p>
+                    </div>
                     <button
                       type="button"
-                      onClick={async () => {
-                        await navigator.clipboard.writeText(newRawWhKey.raw_key);
-                        setCopiedWh(true);
-                        setTimeout(() => setCopiedWh(false), 1800);
-                      }}
-                      className="px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium inline-flex items-center gap-1 shrink-0"
+                      disabled={testingWh}
+                      onClick={handleTestWebhookPush}
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-2 sm:py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-medium shrink-0"
                     >
-                      {copiedWh ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                      คัดลอก
+                      {testingWh ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+                      ทดสอบส่งแจ้งเตือน
                     </button>
                   </div>
-                  <div className="text-[11px] font-mono text-slate-700 bg-white p-2 rounded border border-emerald-200/70 space-y-1 overflow-x-auto">
-                    <div>Grafana: POST {origin}/api/webhooks/grafana?key={newRawWhKey.raw_key}</div>
-                    <div>Notify:  POST {origin}/api/webhooks/notify (Header x-webhook-key)</div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+                    <div className="p-2.5 rounded-lg bg-white/90 border border-indigo-100">
+                      <span className="font-semibold text-slate-800 block">1. แจ้งเตือนทั่วไป (Notify)</span>
+                      <span className="text-slate-600">
+                        ยิงจาก CI/CD, Deploy script, Backup หรือ CronJob เพื่อเด้งเตือนเข้าแอป + มือถือ
+                      </span>
+                    </div>
+                    <div className="p-2.5 rounded-lg bg-white/90 border border-indigo-100">
+                      <span className="font-semibold text-slate-800 block">2. Grafana Alert + AI วิเคราะห์</span>
+                      <span className="text-slate-600">
+                        ส่ง Alert จาก Grafana เข้ามา ระบบจะใช้ Gemini Key ของคุณสรุปความเสี่ยงและวิธีแก้ให้ทันที
+                      </span>
+                    </div>
                   </div>
                 </div>
-              )}
 
-              <form onSubmit={handleCreateWebhookKey} className="flex items-center gap-2">
-                <input
-                  type="text"
-                  required
-                  placeholder="ชื่อ Webhook Key เช่น Grafana Prod, CI/CD"
-                  value={newWhName}
-                  onChange={(e) => setNewWhName(e.target.value)}
-                  className="flex-1 rounded-lg border border-slate-200 px-3 py-2 text-base sm:text-xs"
-                />
-                <button
-                  type="submit"
-                  className="inline-flex items-center gap-1 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium shrink-0"
-                >
-                  <Plus className="w-3.5 h-3.5" /> สร้างคีย์
-                </button>
-              </form>
+                {newRawWhKey && (
+                  <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 space-y-2">
+                    <p className="text-xs font-semibold text-emerald-900">
+                      สร้างคีย์ &quot;{newRawWhKey.name}&quot; สำเร็จ (คัดลอกเก็บไว้ตอนนี้ ระบบแสดงครั้งเดียว)
+                    </p>
+                    <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                      <code className="flex-1 px-2.5 py-2 sm:py-1.5 rounded bg-white border border-emerald-200 text-xs font-mono break-all">
+                        {newRawWhKey.raw_key}
+                      </code>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await navigator.clipboard.writeText(newRawWhKey.raw_key);
+                          setCopiedWh(true);
+                          setTimeout(() => setCopiedWh(false), 1800);
+                        }}
+                        className="px-3 py-2 sm:py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium inline-flex items-center justify-center gap-1 shrink-0"
+                      >
+                        {copiedWh ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                        {copiedWh ? 'คัดลอกแล้ว' : 'คัดลอกคีย์'}
+                      </button>
+                    </div>
+                  </div>
+                )}
 
-              {loadingWebhooks ? (
-                <div className="py-6 flex justify-center text-slate-400">
-                  <Loader2 className="w-5 h-5 animate-spin" />
-                </div>
-              ) : webhookKeys.length === 0 ? (
-                <p className="text-xs text-slate-500 text-center py-6">ยังไม่มี Webhook Key ส่วนตัว</p>
-              ) : (
-                <div className="space-y-2">
-                  {webhookKeys.map((wk) => (
-                    <div
-                      key={wk.id}
-                      className={`p-3 rounded-xl border flex items-center justify-between gap-2 ${
-                        wk.is_active ? 'bg-white border-slate-200' : 'bg-slate-50 border-slate-200 opacity-60'
-                      }`}
-                    >
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="text-sm font-medium text-slate-900">{wk.name}</span>
-                          <code className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-mono">
-                            {wk.key_prefix}
-                          </code>
+                <form onSubmit={handleCreateWebhookKey} className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                  <input
+                    type="text"
+                    required
+                    placeholder="ชื่อคีย์ เช่น Grafana Prod, Deploy Script"
+                    value={newWhName}
+                    onChange={(e) => setNewWhName(e.target.value)}
+                    className="flex-1 rounded-lg border border-slate-200 px-3 py-2.5 sm:py-2 text-base sm:text-xs"
+                  />
+                  <button
+                    type="submit"
+                    className="inline-flex items-center justify-center gap-1 px-3.5 py-2.5 sm:py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium shrink-0"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> สร้างคีย์
+                  </button>
+                </form>
+
+                {loadingWebhooks ? (
+                  <div className="py-5 flex justify-center text-slate-400">
+                    <Loader2 className="w-5 h-5 animate-spin" />
+                  </div>
+                ) : webhookKeys.length === 0 ? (
+                  <p className="text-xs text-slate-500 text-center py-4 bg-slate-50 rounded-xl border border-dashed border-slate-200">
+                    ยังไม่มี Webhook Key ส่วนตัว — กด &quot;สร้างคีย์&quot; ด้านบนเพื่อเริ่มใช้งาน
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {webhookKeys.map((wk) => (
+                      <div
+                        key={wk.id}
+                        className={`p-3 rounded-xl border flex items-center justify-between gap-2 ${
+                          wk.is_active ? 'bg-white border-slate-200' : 'bg-slate-50 border-slate-200 opacity-60'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-sm font-medium text-slate-900 truncate">{wk.name}</span>
+                            <code className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-mono">
+                              {wk.key_prefix}
+                            </code>
+                          </div>
+                          <p className="text-[11px] text-slate-400 mt-0.5">
+                            ใช้ล่าสุด:{' '}
+                            {wk.last_used_at ? new Date(wk.last_used_at).toLocaleString('th-TH') : 'ยังไม่เคยใช้'}
+                          </p>
                         </div>
-                        <p className="text-[11px] text-slate-400">
-                          ใช้ล่าสุด:{' '}
-                          {wk.last_used_at ? new Date(wk.last_used_at).toLocaleString('th-TH') : 'ยังไม่เคยใช้'}
-                        </p>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            title={wk.is_active ? 'ปิดใช้งานชั่วคราว' : 'เปิดใช้งาน'}
+                            onClick={async () => {
+                              await api.updateWebhookKey(wk.id, { is_active: !wk.is_active });
+                              await loadWebhooks();
+                            }}
+                            className={`p-2 sm:p-1.5 rounded-lg border ${
+                              wk.is_active
+                                ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                                : 'border-slate-200 bg-white text-slate-400'
+                            }`}
+                          >
+                            <Power className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            title="ลบคีย์"
+                            onClick={async () => {
+                              if (!window.confirm(`ลบ Webhook Key "${wk.name}" ใช่หรือไม่?`)) return;
+                              await api.deleteWebhookKey(wk.id);
+                              await loadWebhooks();
+                            }}
+                            className="p-2 sm:p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"
+                          >
+                            <Trash2 className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+                          </button>
+                        </div>
                       </div>
-                      <div className="flex items-center gap-1 shrink-0">
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            await api.updateWebhookKey(wk.id, { is_active: !wk.is_active });
-                            await loadWebhooks();
-                          }}
-                          className={`p-1.5 rounded-lg border ${
-                            wk.is_active
-                              ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                              : 'border-slate-200 bg-white text-slate-400'
-                          }`}
-                        >
-                          <Power className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            if (!window.confirm(`ลบ Webhook Key "${wk.name}" ใช่หรือไม่?`)) return;
-                            await api.deleteWebhookKey(wk.id);
-                            await loadWebhooks();
-                          }}
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                    ))}
+                  </div>
+                )}
+
+                {/* Collapsible Endpoints + Code Examples */}
+                <div className="rounded-xl border border-slate-200 bg-slate-50/70 overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => setShowWhGuide((v) => !v)}
+                    className="w-full px-3.5 py-2.5 flex items-center justify-between text-xs font-semibold text-slate-800 hover:bg-slate-100/70"
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <Terminal className="w-3.5 h-3.5 text-indigo-600" />
+                      Endpoints และตัวอย่างการเชื่อมต่อ
+                    </span>
+                    {showWhGuide ? <ChevronUp className="w-4 h-4 text-slate-400" /> : <ChevronDown className="w-4 h-4 text-slate-400" />}
+                  </button>
+
+                  {showWhGuide && (
+                    <div className="px-3.5 pb-3.5 pt-1 space-y-3 border-t border-slate-200/80">
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2 bg-white px-2.5 py-1.5 rounded-lg border border-slate-200">
+                          <div className="min-w-0">
+                            <span className="text-[10px] font-semibold text-indigo-600 uppercase block">Notify General</span>
+                            <code className="text-[11px] font-mono text-slate-700 break-all">{notifyUrl}</code>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => copyText('ep-notify', notifyUrl)}
+                            className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-[11px] font-medium text-slate-700 shrink-0"
+                          >
+                            {copiedWhId === 'ep-notify' ? 'คัดลอกแล้ว' : 'Copy'}
+                          </button>
+                        </div>
+                        <div className="flex items-center justify-between gap-2 bg-white px-2.5 py-1.5 rounded-lg border border-slate-200">
+                          <div className="min-w-0">
+                            <span className="text-[10px] font-semibold text-rose-600 uppercase block">Grafana Alert + AI</span>
+                            <code className="text-[11px] font-mono text-slate-700 break-all">{grafanaUrl}</code>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => copyText('ep-grafana', grafanaUrl)}
+                            className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-[11px] font-medium text-slate-700 shrink-0"
+                          >
+                            {copiedWhId === 'ep-grafana' ? 'คัดลอกแล้ว' : 'Copy'}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <div className="flex items-center gap-1 overflow-x-auto">
+                            {(['curl', 'node', 'python', 'grafana'] as const).map((t) => (
+                              <button
+                                key={t}
+                                type="button"
+                                onClick={() => setWhSnippetTab(t)}
+                                className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition ${
+                                  whSnippetTab === t
+                                    ? 'bg-slate-900 text-white'
+                                    : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
+                                }`}
+                              >
+                                {snippets[t].label}
+                              </button>
+                            ))}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => copyText('snippet', snippets[whSnippetTab].code)}
+                            className="inline-flex items-center gap-1 text-[11px] font-medium text-indigo-600 hover:underline"
+                          >
+                            {copiedWhId === 'snippet' ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                            {copiedWhId === 'snippet' ? 'คัดลอกโค้ดแล้ว' : 'คัดลอกโค้ด'}
+                          </button>
+                        </div>
+                        <pre className="p-2.5 rounded-lg bg-slate-900 text-slate-100 text-[11px] leading-relaxed overflow-x-auto">
+                          {snippets[whSnippetTab].code}
+                        </pre>
+                        {!newRawWhKey && (
+                          <p className="text-[10px] text-slate-500">
+                            * แทนที่ <code className="font-mono">wl_wh_YOUR_WEBHOOK_KEY</code> ด้วยคีย์ของคุณ (เมื่อสร้างคีย์ใหม่ ระบบจะใส่คีย์จริงในตัวอย่างให้อัตโนมัติ)
+                          </p>
+                        )}
                       </div>
                     </div>
-                  ))}
+                  )}
                 </div>
-              )}
-            </div>
-          )}
+              </div>
+            );
+          })()}
 
           {tab === 'users' && user.role === 'admin' && (
             <div className="space-y-4">

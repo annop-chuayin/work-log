@@ -1,0 +1,1860 @@
+diff --git a/backend/src/routes/users.js b/backend/src/routes/users.js
+index e4f2b9c..cb7349c 100644
+--- a/backend/src/routes/users.js
++++ b/backend/src/routes/users.js
+@@ -12,6 +12,7 @@ import {
+   updateUserProfile,
+   updateUserWebhookKey,
+ } from '../services/userService.js';
++import { handleRelayNotification } from '../services/webhookService.js';
+ 
+ const updateProfileSchema = z.object({
+   display_name: z.string().min(1).max(120).optional(),
+@@ -110,6 +111,15 @@ export async function userRoutes(fastify) {
+     return { deleted: true };
+   });
+ 
++  fastify.post('/api/profile/webhook-keys/test', async (request) => {
++    return handleRelayNotification(request.user.userId, {
++      title: '🔔 ทดสอบแจ้งเตือน Webhook สำเร็จ',
++      message: `ระบบสามารถส่งแจ้งเตือนเข้าบัญชี @${request.user.username} และอุปกรณ์ที่ลงทะเบียนไว้ได้เรียบร้อยแล้ว`,
++      source: 'webhook-test',
++      type: 'external_notify',
++    });
++  });
++
+   // === Admin User Management (Metadata only; zero access to private user worklogs) ===
+   const requireAdmin = async (request, reply) => {
+     if (request.user?.role !== 'admin') {
+diff --git a/frontend/src/App.tsx b/frontend/src/App.tsx
+index f8d8516..a4c8994 100644
+--- a/frontend/src/App.tsx
++++ b/frontend/src/App.tsx
+@@ -1,5 +1,5 @@
+ import React, { useCallback, useEffect, useRef, useState } from 'react';
+-import { BarChart3, Bell, FolderKanban, GitBranch, KeyRound, LayoutDashboard, Loader2, LogOut, Settings, Zap } from 'lucide-react';
++import { BarChart3, Bell, FolderKanban, GitBranch, HelpCircle, KeyRound, LayoutDashboard, Loader2, LogOut, Settings, Zap } from 'lucide-react';
+ import { api } from './api/client';
+ import type { AppNotification, UserProfile } from './types';
+ import { LoginPage } from './pages/LoginPage';
+@@ -10,6 +10,7 @@ import { AnalyticsPage } from './pages/AnalyticsPage';
+ import { AiUsagePage } from './pages/AiUsagePage';
+ import { NotificationDrawer } from './components/NotificationDrawer';
+ import { AccountSettingsModal } from './components/AccountSettingsModal';
++import { QuickGuideModal } from './components/QuickGuideModal';
+ import {
+   isDesktopBrowser,
+   listenForegroundMessages,
+@@ -23,6 +24,7 @@ export function App() {
+   const [authChecked, setAuthChecked] = useState(false);
+   const [user, setUser] = useState<UserProfile | null>(null);
+   const [settingsOpen, setSettingsOpen] = useState(false);
++  const [guideOpen, setGuideOpen] = useState(false);
+   const [tab, setTab] = useState<Tab>('dashboard');
+   const [notifOpen, setNotifOpen] = useState(false);
+   const [notifications, setNotifications] = useState<AppNotification[]>([]);
+@@ -186,7 +188,16 @@ export function App() {
+             </nav>
+           </div>
+ 
+-          <div className="flex items-center gap-2 sm:gap-3">
++          <div className="flex items-center gap-1.5 sm:gap-2.5">
++            <button
++              type="button"
++              onClick={() => setGuideOpen(true)}
++              title="คู่มือการใช้งานฉบับย่อ"
++              className="inline-flex items-center gap-1.5 p-2 sm:px-2.5 sm:py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-indigo-600 transition"
++            >
++              <HelpCircle className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
++              <span className="hidden sm:inline">คู่มือ</span>
++            </button>
+             <button
+               type="button"
+               onClick={() => {
+@@ -245,9 +256,20 @@ export function App() {
+       )}
+ 
+       <main className="max-w-7xl w-full mx-auto px-4 sm:px-6 pt-4 pb-24 sm:py-6 flex-1">
+-        {tab === 'dashboard' && <DashboardPage />}
++        {tab === 'dashboard' && (
++          <DashboardPage
++            user={user}
++            onOpenSettings={() => setSettingsOpen(true)}
++            onNavigate={(nextTab) => setTab(nextTab)}
++          />
++        )}
+         {tab === 'analytics' && <AnalyticsPage />}
+-        {tab === 'ai-usage' && <AiUsagePage />}
++        {tab === 'ai-usage' && (
++          <AiUsagePage
++            hasGeminiKey={user.has_gemini_key}
++            onOpenSettings={() => setSettingsOpen(true)}
++          />
++        )}
+         {tab === 'repositories' && <RepositoriesPage />}
+         {tab === 'projects' && <ProjectsPage />}
+       </main>
+@@ -283,6 +305,12 @@ export function App() {
+         onClose={() => setNotifOpen(false)}
+         onRefresh={loadNotifications}
+       />
++      <QuickGuideModal
++        open={guideOpen}
++        onClose={() => setGuideOpen(false)}
++        onOpenSettings={() => setSettingsOpen(true)}
++        onNavigate={(nextTab) => setTab(nextTab)}
++      />
+     </div>
+   );
+ }
+diff --git a/frontend/src/api/client.ts b/frontend/src/api/client.ts
+index 2a7d8fe..26cbe3f 100644
+--- a/frontend/src/api/client.ts
++++ b/frontend/src/api/client.ts
+@@ -90,6 +90,11 @@ export const api = {
+     }),
+   deleteWebhookKey: (id: number) =>
+     request<{ deleted: boolean }>(`/api/profile/webhook-keys/${id}`, { method: 'DELETE' }),
++  testWebhookNotification: () =>
++    request<{ ok: boolean; push?: { sent_count: number; failed_count: number; skipped?: boolean } }>(
++      '/api/profile/webhook-keys/test',
++      { method: 'POST' }
++    ),
+ 
+   listAdminUsers: () => request<{ items: UserProfile[] }>('/api/admin/users'),
+   createAdminUser: (payload: {
+diff --git a/frontend/src/components/AccountSettingsModal.tsx b/frontend/src/components/AccountSettingsModal.tsx
+index be1c802..e31c0e6 100644
+--- a/frontend/src/components/AccountSettingsModal.tsx
++++ b/frontend/src/components/AccountSettingsModal.tsx
+@@ -11,6 +11,11 @@ import {
+   Trash2,
+   User,
+   Users,
++  BellRing,
++  ChevronDown,
++  ChevronUp,
++  Send,
++  Terminal,
+   Webhook,
+   X,
+ } from 'lucide-react';
+@@ -52,6 +57,10 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
+   const [newWhName, setNewWhName] = useState('');
+   const [newRawWhKey, setNewRawWhKey] = useState<{ name: string; raw_key: string } | null>(null);
+   const [copiedWh, setCopiedWh] = useState(false);
++  const [whSnippetTab, setWhSnippetTab] = useState<'curl' | 'node' | 'python' | 'grafana'>('curl');
++  const [copiedWhId, setCopiedWhId] = useState<string>('');
++  const [showWhGuide, setShowWhGuide] = useState(true);
++  const [testingWh, setTestingWh] = useState(false);
+ 
+   // Admin Users
+   const [allUsers, setAllUsers] = useState<UserProfile[]>([]);
+@@ -379,118 +388,320 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
+             </div>
+           )}
+ 
+-          {tab === 'webhooks' && (
+-            <div className="space-y-4">
+-              <p className="text-xs text-slate-600">
+-                สร้าง Webhook Key ส่วนตัวสำหรับเชื่อมต่อ Grafana Alert หรือแจ้งเตือนภายนอก — ระบบจะส่งแจ้งเตือนและ Push Notification เข้าเฉพาะบัญชี <strong>@{user.username}</strong> เท่านั้น
+-              </p>
+-
+-              {newRawWhKey && (
+-                <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 space-y-2">
+-                  <p className="text-xs font-semibold text-emerald-900">
+-                    สร้างคีย์ &quot;{newRawWhKey.name}&quot; สำเร็จ (คัดลอกเก็บไว้ตอนนี้ ระบบแสดงครั้งเดียว)
+-                  </p>
+-                  <div className="flex items-center gap-2">
+-                    <code className="flex-1 px-2.5 py-1.5 rounded bg-white border border-emerald-200 text-xs font-mono break-all">
+-                      {newRawWhKey.raw_key}
+-                    </code>
++          {tab === 'webhooks' && (() => {
++            const sampleKey = newRawWhKey?.raw_key || 'wl_wh_YOUR_WEBHOOK_KEY';
++            const notifyUrl = `${origin}/api/webhooks/notify`;
++            const grafanaUrl = `${origin}/api/webhooks/grafana`;
++            const copyText = async (id: string, value: string) => {
++              await navigator.clipboard.writeText(value);
++              setCopiedWhId(id);
++              setTimeout(() => setCopiedWhId(''), 1800);
++            };
++            const snippets: Record<'curl' | 'node' | 'python' | 'grafana', { label: string; code: string }> = {
++              curl: {
++                label: 'cURL',
++                code: `curl -X POST "${notifyUrl}" \
++  -H "Content-Type: application/json" \
++  -H "X-Webhook-Key: ${sampleKey}" \
++  -d '{"title":"Deploy สำเร็จ","message":"บริการ API อัปเดตเวอร์ชันใหม่แล้ว","source":"ci-cd"}'`,
++              },
++              node: {
++                label: 'Node.js',
++                code: `await fetch("${notifyUrl}", {
++  method: "POST",
++  headers: {
++    "Content-Type": "application/json",
++    "X-Webhook-Key": "${sampleKey}",
++  },
++  body: JSON.stringify({
++    title: "Backup เสร็จสิ้น",
++    message: "สำรองฐานข้อมูลประจำวันเรียบร้อย",
++    source: "cron-backup",
++  }),
++});`,
++              },
++              python: {
++                label: 'Python',
++                code: `import requests
++
++requests.post(
++    "${notifyUrl}",
++    headers={"X-Webhook-Key": "${sampleKey}"},
++    json={
++        "title": "Job เสร็จสมบูรณ์",
++        "message": "ประมวลผลข้อมูลรอบดึกเรียบร้อย",
++        "source": "python-worker",
++    },
++    timeout=10,
++)`,
++              },
++              grafana: {
++                label: 'Grafana',
++                code: `# ใน Grafana > Alerting > Contact points > เลือก Type: Webhook
++URL: ${grafanaUrl}?key=${sampleKey}
++HTTP Method: POST
++
++# (หรือใส่ Header แทน query ?key=)
++# Header Name: X-Webhook-Key
++# Header Value: ${sampleKey}`,
++              },
++            };
++
++            const handleTestWebhookPush = async () => {
++              setTestingWh(true);
++              setNotice(null);
++              try {
++                const res = await api.testWebhookNotification();
++                const pushSent = res.push?.sent_count || 0;
++                setNotice({
++                  ok: true,
++                  text:
++                    pushSent > 0
++                      ? `ส่งแจ้งเตือนทดสอบเข้าแอปและ Push (${pushSent} อุปกรณ์) สำเร็จแล้ว`
++                      : 'ส่งแจ้งเตือนทดสอบเข้ากล่องข้อความในแอปแล้ว (หากต้องการเด้งบนมือถือ กรุณาเปิดรับแจ้งเตือน Push)',
++                });
++              } catch (err) {
++                setNotice({
++                  ok: false,
++                  text: err instanceof Error ? err.message : 'ส่งแจ้งเตือนทดสอบไม่สำเร็จ',
++                });
++              } finally {
++                setTestingWh(false);
++              }
++            };
++
++            return (
++              <div className="space-y-4">
++                {/* Use-case summary + quick test button */}
++                <div className="p-3.5 rounded-xl bg-indigo-50/70 border border-indigo-200/80 space-y-2.5">
++                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
++                    <div className="space-y-0.5">
++                      <h3 className="text-xs font-semibold text-indigo-950 flex items-center gap-1.5">
++                        <BellRing className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
++                        Webhook แจ้งเตือนส่วนตัว (@{user.username})
++                      </h3>
++                      <p className="text-[11px] text-indigo-900/80 leading-relaxed">
++                        ใช้ส่งแจ้งเตือนจากสคริปต์/เซิร์ฟเวอร์ภายนอกเข้าบัญชีของคุณโดยตรง (ไม่ปนกับผู้ใช้อื่น):
++                      </p>
++                    </div>
+                     <button
+                       type="button"
+-                      onClick={async () => {
+-                        await navigator.clipboard.writeText(newRawWhKey.raw_key);
+-                        setCopiedWh(true);
+-                        setTimeout(() => setCopiedWh(false), 1800);
+-                      }}
+-                      className="px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium inline-flex items-center gap-1 shrink-0"
++                      disabled={testingWh}
++                      onClick={handleTestWebhookPush}
++                      className="inline-flex items-center justify-center gap-1.5 px-3 py-2 sm:py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-medium shrink-0"
+                     >
+-                      {copiedWh ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+-                      คัดลอก
++                      {testingWh ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
++                      ทดสอบส่งแจ้งเตือน
+                     </button>
+                   </div>
+-                  <div className="text-[11px] font-mono text-slate-700 bg-white p-2 rounded border border-emerald-200/70 space-y-1 overflow-x-auto">
+-                    <div>Grafana: POST {origin}/api/webhooks/grafana?key={newRawWhKey.raw_key}</div>
+-                    <div>Notify:  POST {origin}/api/webhooks/notify (Header x-webhook-key)</div>
++                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
++                    <div className="p-2.5 rounded-lg bg-white/90 border border-indigo-100">
++                      <span className="font-semibold text-slate-800 block">1. แจ้งเตือนทั่วไป (Notify)</span>
++                      <span className="text-slate-600">
++                        ยิงจาก CI/CD, Deploy script, Backup หรือ CronJob เพื่อเด้งเตือนเข้าแอป + มือถือ
++                      </span>
++                    </div>
++                    <div className="p-2.5 rounded-lg bg-white/90 border border-indigo-100">
++                      <span className="font-semibold text-slate-800 block">2. Grafana Alert + AI วิเคราะห์</span>
++                      <span className="text-slate-600">
++                        ส่ง Alert จาก Grafana เข้ามา ระบบจะใช้ Gemini Key ของคุณสรุปความเสี่ยงและวิธีแก้ให้ทันที
++                      </span>
++                    </div>
+                   </div>
+                 </div>
+-              )}
+ 
+-              <form onSubmit={handleCreateWebhookKey} className="flex items-center gap-2">
+-                <input
+-                  type="text"
+-                  required
+-                  placeholder="ชื่อ Webhook Key เช่น Grafana Prod, CI/CD"
+-                  value={newWhName}
+-                  onChange={(e) => setNewWhName(e.target.value)}
+-                  className="flex-1 rounded-lg border border-slate-200 px-3 py-2 text-base sm:text-xs"
+-                />
+-                <button
+-                  type="submit"
+-                  className="inline-flex items-center gap-1 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium shrink-0"
+-                >
+-                  <Plus className="w-3.5 h-3.5" /> สร้างคีย์
+-                </button>
+-              </form>
++                {newRawWhKey && (
++                  <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 space-y-2">
++                    <p className="text-xs font-semibold text-emerald-900">
++                      สร้างคีย์ &quot;{newRawWhKey.name}&quot; สำเร็จ (คัดลอกเก็บไว้ตอนนี้ ระบบแสดงครั้งเดียว)
++                    </p>
++                    <div className="flex flex-col sm:flex-row sm:items-center gap-2">
++                      <code className="flex-1 px-2.5 py-2 sm:py-1.5 rounded bg-white border border-emerald-200 text-xs font-mono break-all">
++                        {newRawWhKey.raw_key}
++                      </code>
++                      <button
++                        type="button"
++                        onClick={async () => {
++                          await navigator.clipboard.writeText(newRawWhKey.raw_key);
++                          setCopiedWh(true);
++                          setTimeout(() => setCopiedWh(false), 1800);
++                        }}
++                        className="px-3 py-2 sm:py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium inline-flex items-center justify-center gap-1 shrink-0"
++                      >
++                        {copiedWh ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
++                        {copiedWh ? 'คัดลอกแล้ว' : 'คัดลอกคีย์'}
++                      </button>
++                    </div>
++                  </div>
++                )}
+ 
+-              {loadingWebhooks ? (
+-                <div className="py-6 flex justify-center text-slate-400">
+-                  <Loader2 className="w-5 h-5 animate-spin" />
+-                </div>
+-              ) : webhookKeys.length === 0 ? (
+-                <p className="text-xs text-slate-500 text-center py-6">ยังไม่มี Webhook Key ส่วนตัว</p>
+-              ) : (
+-                <div className="space-y-2">
+-                  {webhookKeys.map((wk) => (
+-                    <div
+-                      key={wk.id}
+-                      className={`p-3 rounded-xl border flex items-center justify-between gap-2 ${
+-                        wk.is_active ? 'bg-white border-slate-200' : 'bg-slate-50 border-slate-200 opacity-60'
+-                      }`}
+-                    >
+-                      <div className="min-w-0">
+-                        <div className="flex items-center gap-2">
+-                          <span className="text-sm font-medium text-slate-900">{wk.name}</span>
+-                          <code className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-mono">
+-                            {wk.key_prefix}
+-                          </code>
++                <form onSubmit={handleCreateWebhookKey} className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
++                  <input
++                    type="text"
++                    required
++                    placeholder="ชื่อคีย์ เช่น Grafana Prod, Deploy Script"
++                    value={newWhName}
++                    onChange={(e) => setNewWhName(e.target.value)}
++                    className="flex-1 rounded-lg border border-slate-200 px-3 py-2.5 sm:py-2 text-base sm:text-xs"
++                  />
++                  <button
++                    type="submit"
++                    className="inline-flex items-center justify-center gap-1 px-3.5 py-2.5 sm:py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium shrink-0"
++                  >
++                    <Plus className="w-3.5 h-3.5" /> สร้างคีย์
++                  </button>
++                </form>
++
++                {loadingWebhooks ? (
++                  <div className="py-5 flex justify-center text-slate-400">
++                    <Loader2 className="w-5 h-5 animate-spin" />
++                  </div>
++                ) : webhookKeys.length === 0 ? (
++                  <p className="text-xs text-slate-500 text-center py-4 bg-slate-50 rounded-xl border border-dashed border-slate-200">
++                    ยังไม่มี Webhook Key ส่วนตัว — กด &quot;สร้างคีย์&quot; ด้านบนเพื่อเริ่มใช้งาน
++                  </p>
++                ) : (
++                  <div className="space-y-2">
++                    {webhookKeys.map((wk) => (
++                      <div
++                        key={wk.id}
++                        className={`p-3 rounded-xl border flex items-center justify-between gap-2 ${
++                          wk.is_active ? 'bg-white border-slate-200' : 'bg-slate-50 border-slate-200 opacity-60'
++                        }`}
++                      >
++                        <div className="min-w-0">
++                          <div className="flex flex-wrap items-center gap-1.5">
++                            <span className="text-sm font-medium text-slate-900 truncate">{wk.name}</span>
++                            <code className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-mono">
++                              {wk.key_prefix}
++                            </code>
++                          </div>
++                          <p className="text-[11px] text-slate-400 mt-0.5">
++                            ใช้ล่าสุด:{' '}
++                            {wk.last_used_at ? new Date(wk.last_used_at).toLocaleString('th-TH') : 'ยังไม่เคยใช้'}
++                          </p>
++                        </div>
++                        <div className="flex items-center gap-1.5 shrink-0">
++                          <button
++                            type="button"
++                            title={wk.is_active ? 'ปิดใช้งานชั่วคราว' : 'เปิดใช้งาน'}
++                            onClick={async () => {
++                              await api.updateWebhookKey(wk.id, { is_active: !wk.is_active });
++                              await loadWebhooks();
++                            }}
++                            className={`p-2 sm:p-1.5 rounded-lg border ${
++                              wk.is_active
++                                ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
++                                : 'border-slate-200 bg-white text-slate-400'
++                            }`}
++                          >
++                            <Power className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
++                          </button>
++                          <button
++                            type="button"
++                            title="ลบคีย์"
++                            onClick={async () => {
++                              if (!window.confirm(`ลบ Webhook Key "${wk.name}" ใช่หรือไม่?`)) return;
++                              await api.deleteWebhookKey(wk.id);
++                              await loadWebhooks();
++                            }}
++                            className="p-2 sm:p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"
++                          >
++                            <Trash2 className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
++                          </button>
+                         </div>
+-                        <p className="text-[11px] text-slate-400">
+-                          ใช้ล่าสุด:{' '}
+-                          {wk.last_used_at ? new Date(wk.last_used_at).toLocaleString('th-TH') : 'ยังไม่เคยใช้'}
+-                        </p>
+                       </div>
+-                      <div className="flex items-center gap-1 shrink-0">
+-                        <button
+-                          type="button"
+-                          onClick={async () => {
+-                            await api.updateWebhookKey(wk.id, { is_active: !wk.is_active });
+-                            await loadWebhooks();
+-                          }}
+-                          className={`p-1.5 rounded-lg border ${
+-                            wk.is_active
+-                              ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+-                              : 'border-slate-200 bg-white text-slate-400'
+-                          }`}
+-                        >
+-                          <Power className="w-3.5 h-3.5" />
+-                        </button>
+-                        <button
+-                          type="button"
+-                          onClick={async () => {
+-                            if (!window.confirm(`ลบ Webhook Key "${wk.name}" ใช่หรือไม่?`)) return;
+-                            await api.deleteWebhookKey(wk.id);
+-                            await loadWebhooks();
+-                          }}
+-                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"
+-                        >
+-                          <Trash2 className="w-3.5 h-3.5" />
+-                        </button>
++                    ))}
++                  </div>
++                )}
++
++                {/* Collapsible Endpoints + Code Examples */}
++                <div className="rounded-xl border border-slate-200 bg-slate-50/70 overflow-hidden">
++                  <button
++                    type="button"
++                    onClick={() => setShowWhGuide((v) => !v)}
++                    className="w-full px-3.5 py-2.5 flex items-center justify-between text-xs font-semibold text-slate-800 hover:bg-slate-100/70"
++                  >
++                    <span className="inline-flex items-center gap-1.5">
++                      <Terminal className="w-3.5 h-3.5 text-indigo-600" />
++                      Endpoints และตัวอย่างการเชื่อมต่อ
++                    </span>
++                    {showWhGuide ? <ChevronUp className="w-4 h-4 text-slate-400" /> : <ChevronDown className="w-4 h-4 text-slate-400" />}
++                  </button>
++
++                  {showWhGuide && (
++                    <div className="px-3.5 pb-3.5 pt-1 space-y-3 border-t border-slate-200/80">
++                      <div className="space-y-1.5">
++                        <div className="flex items-center justify-between gap-2 bg-white px-2.5 py-1.5 rounded-lg border border-slate-200">
++                          <div className="min-w-0">
++                            <span className="text-[10px] font-semibold text-indigo-600 uppercase block">Notify General</span>
++                            <code className="text-[11px] font-mono text-slate-700 break-all">{notifyUrl}</code>
++                          </div>
++                          <button
++                            type="button"
++                            onClick={() => copyText('ep-notify', notifyUrl)}
++                            className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-[11px] font-medium text-slate-700 shrink-0"
++                          >
++                            {copiedWhId === 'ep-notify' ? 'คัดลอกแล้ว' : 'Copy'}
++                          </button>
++                        </div>
++                        <div className="flex items-center justify-between gap-2 bg-white px-2.5 py-1.5 rounded-lg border border-slate-200">
++                          <div className="min-w-0">
++                            <span className="text-[10px] font-semibold text-rose-600 uppercase block">Grafana Alert + AI</span>
++                            <code className="text-[11px] font-mono text-slate-700 break-all">{grafanaUrl}</code>
++                          </div>
++                          <button
++                            type="button"
++                            onClick={() => copyText('ep-grafana', grafanaUrl)}
++                            className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-[11px] font-medium text-slate-700 shrink-0"
++                          >
++                            {copiedWhId === 'ep-grafana' ? 'คัดลอกแล้ว' : 'Copy'}
++                          </button>
++                        </div>
++                      </div>
++
++                      <div className="space-y-1.5">
++                        <div className="flex items-center justify-between gap-2 flex-wrap">
++                          <div className="flex items-center gap-1 overflow-x-auto">
++                            {(['curl', 'node', 'python', 'grafana'] as const).map((t) => (
++                              <button
++                                key={t}
++                                type="button"
++                                onClick={() => setWhSnippetTab(t)}
++                                className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition ${
++                                  whSnippetTab === t
++                                    ? 'bg-slate-900 text-white'
++                                    : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
++                                }`}
++                              >
++                                {snippets[t].label}
++                              </button>
++                            ))}
++                          </div>
++                          <button
++                            type="button"
++                            onClick={() => copyText('snippet', snippets[whSnippetTab].code)}
++                            className="inline-flex items-center gap-1 text-[11px] font-medium text-indigo-600 hover:underline"
++                          >
++                            {copiedWhId === 'snippet' ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
++                            {copiedWhId === 'snippet' ? 'คัดลอกโค้ดแล้ว' : 'คัดลอกโค้ด'}
++                          </button>
++                        </div>
++                        <pre className="p-2.5 rounded-lg bg-slate-900 text-slate-100 text-[11px] leading-relaxed overflow-x-auto">
++                          {snippets[whSnippetTab].code}
++                        </pre>
++                        {!newRawWhKey && (
++                          <p className="text-[10px] text-slate-500">
++                            * แทนที่ <code className="font-mono">wl_wh_YOUR_WEBHOOK_KEY</code> ด้วยคีย์ของคุณ (เมื่อสร้างคีย์ใหม่ ระบบจะใส่คีย์จริงในตัวอย่างให้อัตโนมัติ)
++                          </p>
++                        )}
+                       </div>
+                     </div>
+-                  ))}
++                  )}
+                 </div>
+-              )}
+-            </div>
+-          )}
++              </div>
++            );
++          })()}
+ 
+           {tab === 'users' && user.role === 'admin' && (
+             <div className="space-y-4">
+diff --git a/frontend/src/components/AiChatPanel.tsx b/frontend/src/components/AiChatPanel.tsx
+index 0b62c45..4381241 100644
+--- a/frontend/src/components/AiChatPanel.tsx
++++ b/frontend/src/components/AiChatPanel.tsx
+@@ -309,6 +309,28 @@ export const AiChatPanel: React.FC<AiChatPanelProps> = ({
+             กำลังประมวลผลด้วย Gemini...
+           </div>
+         )}
++        {!loadingHistory && messages.length === 1 && messages[0].id === 'welcome' && (
++          <div className="pt-1 space-y-1.5">
++            <p className="text-[11px] font-medium text-slate-400 px-1">แตะเพื่อลองเริ่มต้น:</p>
++            <div className="flex flex-wrap gap-1.5">
++              {[
++                { label: '+ บันทึกงานวันนี้', text: 'วันนี้ทำ ' },
++                { label: 'สรุปงานสัปดาห์นี้', text: 'สรุปงานสัปดาห์นี้ให้หน่อย' },
++                { label: 'สรุปงานเดือนนี้แยกโปรเจกต์', text: 'สรุปงานเดือนนี้แยกตามโปรเจกต์' },
++              ].map((chip) => (
++                <button
++                  key={chip.label}
++                  type="button"
++                  onClick={() => setInput(chip.text)}
++                  className="px-2.5 py-1.5 rounded-full border border-indigo-200 bg-indigo-50/70 hover:bg-indigo-100 text-indigo-700 text-[11px] font-medium transition"
++                >
++                  {chip.label}
++                </button>
++              ))}
++            </div>
++          </div>
++        )}
++
+         <div ref={bottomRef} />
+       </div>
+ 
+diff --git a/frontend/src/components/GatewayKeysModal.tsx b/frontend/src/components/GatewayKeysModal.tsx
+index d2856b0..97c71c3 100644
+--- a/frontend/src/components/GatewayKeysModal.tsx
++++ b/frontend/src/components/GatewayKeysModal.tsx
+@@ -1,11 +1,16 @@
+ import React, { useCallback, useEffect, useState } from 'react';
+ import {
++  AlertTriangle,
+   Check,
++  ChevronDown,
++  ChevronUp,
+   Copy,
+   KeyRound,
+   Loader2,
+   Plus,
+   Power,
++  ShieldCheck,
++  Terminal,
+   Trash2,
+   X,
+ } from 'lucide-react';
+@@ -16,9 +21,16 @@ import { formatThb, formatUsd, getSavedThbRate } from './AiUsageBadge';
+ interface GatewayKeysModalProps {
+   open: boolean;
+   onClose: () => void;
++  hasGeminiKey?: boolean;
++  onOpenSettings?: () => void;
+ }
+ 
+-export const GatewayKeysModal: React.FC<GatewayKeysModalProps> = ({ open, onClose }) => {
++export const GatewayKeysModal: React.FC<GatewayKeysModalProps> = ({
++  open,
++  onClose,
++  hasGeminiKey = true,
++  onOpenSettings,
++}) => {
+   const [keys, setKeys] = useState<AiGatewayKey[]>([]);
+   const [loading, setLoading] = useState(true);
+   const [name, setName] = useState('');
+@@ -29,7 +41,10 @@ export const GatewayKeysModal: React.FC<GatewayKeysModalProps> = ({ open, onClos
+ 
+   const [newRawKey, setNewRawKey] = useState<{ name: string; raw_key: string } | null>(null);
+   const [copiedKey, setCopiedKey] = useState(false);
++  const [copiedEndpoint, setCopiedEndpoint] = useState(false);
+   const [copiedSnippet, setCopiedSnippet] = useState(false);
++  const [snippetTab, setSnippetTab] = useState<'node' | 'python' | 'curl'>('node');
++  const [showGuide, setShowGuide] = useState(true);
+ 
+   const thbRate = getSavedThbRate(35);
+   const proxyBaseUrl =
+@@ -108,18 +123,49 @@ export const GatewayKeysModal: React.FC<GatewayKeysModalProps> = ({ open, onClos
+     await load();
+   };
+ 
+-  const sdkSnippet = newRawKey
+-    ? `import { GoogleGenAI } from '@google/genai';
++  const sampleKey = newRawKey?.raw_key || 'wl_gw_YOUR_GATEWAY_KEY';
++  const snippets: Record<'node' | 'python' | 'curl', { label: string; code: string }> = {
++    node: {
++      label: 'Node.js (@google/genai)',
++      code: `import { GoogleGenAI } from '@google/genai';
+ 
+ const ai = new GoogleGenAI({
+-  apiKey: '${newRawKey.raw_key}',
++  apiKey: '${sampleKey}',
+   httpOptions: { baseUrl: '${proxyBaseUrl}' },
+-});`
+-    : '';
++});
++
++const res = await ai.models.generateContent({
++  model: 'gemini-3.5-flash-lite',
++  contents: 'สวัสดี!',
++});`,
++    },
++    python: {
++      label: 'Python (google-genai)',
++      code: `from google import genai
++from google.genai import types
++
++client = genai.Client(
++    api_key="${sampleKey}",
++    http_options=types.HttpOptions(base_url="${proxyBaseUrl}"),
++)
++
++res = client.models.generate_content(
++    model="gemini-3.5-flash-lite",
++    contents="สวัสดี!",
++)`,
++    },
++    curl: {
++      label: 'cURL',
++      code: `curl -X POST "${proxyBaseUrl}/v1beta/models/gemini-3.5-flash-lite:generateContent" \\
++  -H "Content-Type: application/json" \\
++  -H "x-goog-api-key: ${sampleKey}" \\
++  -d '{"contents":[{"parts":[{"text":"สวัสดี!"}]}]}'`,
++    },
++  };
+ 
+   return (
+-    <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-3 sm:p-4">
+-      <div className="bg-white rounded-2xl shadow-xl w-full max-w-2xl max-h-[90dvh] flex flex-col overflow-hidden">
++    <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-2.5 sm:p-4">
++      <div className="bg-white rounded-2xl shadow-xl w-full max-w-2xl max-h-[92dvh] flex flex-col overflow-hidden">
+         <div className="flex items-center justify-between px-4 sm:px-5 py-3.5 border-b border-slate-200 shrink-0">
+           <div className="flex items-center gap-2 min-w-0">
+             <KeyRound className="w-5 h-5 text-indigo-600 shrink-0" />
+@@ -128,20 +174,54 @@ const ai = new GoogleGenAI({
+                 AI Gateway Keys (ตัวกลางเรียก Gemini)
+               </h2>
+               <p className="text-[11px] text-slate-500 truncate">
+-                Endpoint: <span className="font-mono">{proxyBaseUrl}</span>
++                ส่งต่อคำขอด้วย Gemini Key ส่วนตัวของคุณ พร้อมนับ Token &amp; คุมงบ
+               </p>
+             </div>
+           </div>
+           <button
+             type="button"
+             onClick={onClose}
+-            className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700"
++            className="p-2 sm:p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+           >
+             <X className="w-5 h-5" />
+           </button>
+         </div>
+ 
+         <div className="p-4 sm:p-5 overflow-y-auto flex-1 space-y-4">
++          {!hasGeminiKey && (
++            <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-amber-900">
++              <span className="inline-flex items-start gap-2">
++                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
++                <span>
++                  คุณยังไม่ได้ตั้งค่า <strong>Gemini API Key ส่วนตัว</strong> — Gateway Key จะยังเรียก AI ไม่ได้จนกว่าจะใส่คีย์ส่วนตัวก่อน
++                </span>
++              </span>
++              {onOpenSettings && (
++                <button
++                  type="button"
++                  onClick={() => {
++                    onClose();
++                    onOpenSettings();
++                  }}
++                  className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-medium shrink-0 self-end sm:self-auto"
++                >
++                  ไปตั้งค่า Gemini Key
++                </button>
++              )}
++            </div>
++          )}
++
++          {/* Explainer: Difference between Personal Gemini Key vs Gateway Key */}
++          <div className="p-3.5 rounded-xl bg-indigo-50/70 border border-indigo-200/80 space-y-1.5">
++            <h3 className="text-xs font-semibold text-indigo-950 flex items-center gap-1.5">
++              <ShieldCheck className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
++              AI Gateway Key ใช้ทำอะไร? (ต่างจาก Gemini Key อย่างไร)
++            </h3>
++            <p className="text-[11px] text-indigo-900/85 leading-relaxed">
++              สร้างคีย์ <code className="font-mono bg-white px-1 rounded">wl_gw_...</code> แยกให้แต่ละโปรเจกต์/สคริปต์ภายนอกใช้แทนการแจก Gemini API Key จริง เพื่อ <strong>นับยอด Token + ค่าใช้จ่ายรวมในหน้านี้</strong>, <strong>จำกัดงบรายเดือน (USD)</strong> (เกินงบตัดด้วย HTTP 429 อัตโนมัติ) และ <strong>กดปิด/ลบคีย์ทิ้งได้ทันที</strong>
++            </p>
++          </div>
++
+           {error && (
+             <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs">
+               {error}
+@@ -153,8 +233,8 @@ const ai = new GoogleGenAI({
+               <p className="text-xs font-semibold text-emerald-900">
+                 สร้างคีย์ &quot;{newRawKey.name}&quot; สำเร็จ (คัดลอกเก็บไว้ตอนนี้ ระบบแสดงครั้งเดียว)
+               </p>
+-              <div className="flex items-center gap-2">
+-                <code className="flex-1 px-2.5 py-1.5 rounded-lg bg-white border border-emerald-200 text-xs font-mono text-slate-900 break-all">
++              <div className="flex flex-col sm:flex-row sm:items-center gap-2">
++                <code className="flex-1 px-2.5 py-2 sm:py-1.5 rounded-lg bg-white border border-emerald-200 text-xs font-mono text-slate-900 break-all">
+                   {newRawKey.raw_key}
+                 </code>
+                 <button
+@@ -164,33 +244,12 @@ const ai = new GoogleGenAI({
+                     setCopiedKey(true);
+                     setTimeout(() => setCopiedKey(false), 1800);
+                   }}
+-                  className="px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium inline-flex items-center gap-1 shrink-0"
++                  className="px-3 py-2 sm:py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium inline-flex items-center justify-center gap-1 shrink-0"
+                 >
+                   {copiedKey ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+-                  {copiedKey ? 'คัดลอกแล้ว' : 'คัดลอก'}
++                  {copiedKey ? 'คัดลอกแล้ว' : 'คัดลอกคีย์'}
+                 </button>
+               </div>
+-              <div className="space-y-1">
+-                <div className="flex items-center justify-between">
+-                  <span className="text-[11px] font-medium text-emerald-800">
+-                    ตัวอย่างการเชื่อมต่อใน `@google/genai`:
+-                  </span>
+-                  <button
+-                    type="button"
+-                    onClick={async () => {
+-                      await navigator.clipboard.writeText(sdkSnippet);
+-                      setCopiedSnippet(true);
+-                      setTimeout(() => setCopiedSnippet(false), 1800);
+-                    }}
+-                    className="text-[11px] text-emerald-700 hover:underline font-medium"
+-                  >
+-                    {copiedSnippet ? 'คัดลอกโค้ดแล้ว' : 'คัดลอกโค้ด'}
+-                  </button>
+-                </div>
+-                <pre className="p-2.5 rounded-lg bg-slate-900 text-slate-100 text-[11px] overflow-x-auto">
+-                  {sdkSnippet}
+-                </pre>
+-              </div>
+             </div>
+           )}
+ 
+@@ -208,14 +267,14 @@ const ai = new GoogleGenAI({
+                 placeholder="ชื่อแอป เช่น eqm-cron, red-plate"
+                 value={name}
+                 onChange={(e) => setName(e.target.value)}
+-                className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-base sm:text-xs"
++                className="rounded-lg border border-slate-200 bg-white px-3 py-2.5 sm:py-2 text-base sm:text-xs"
+               />
+               <input
+                 type="text"
+                 placeholder="หมายเหตุ (ไม่บังคับ)"
+                 value={description}
+                 onChange={(e) => setDescription(e.target.value)}
+-                className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-base sm:text-xs"
++                className="rounded-lg border border-slate-200 bg-white px-3 py-2.5 sm:py-2 text-base sm:text-xs"
+               />
+               <input
+                 type="number"
+@@ -224,14 +283,14 @@ const ai = new GoogleGenAI({
+                 placeholder="งบ/เดือน USD (ไม่จำกัด)"
+                 value={budgetUsd}
+                 onChange={(e) => setBudgetUsd(e.target.value)}
+-                className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-base sm:text-xs"
++                className="rounded-lg border border-slate-200 bg-white px-3 py-2.5 sm:py-2 text-base sm:text-xs"
+               />
+             </div>
+             <div className="flex justify-end">
+               <button
+                 type="submit"
+                 disabled={creating || !name.trim()}
+-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-medium"
++                className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2.5 sm:py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-medium"
+               >
+                 {creating && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                 สร้าง Key
+@@ -248,7 +307,7 @@ const ai = new GoogleGenAI({
+                 <Loader2 className="w-5 h-5 animate-spin" />
+               </div>
+             ) : keys.length === 0 ? (
+-              <p className="text-xs text-slate-500 text-center py-6">
++              <p className="text-xs text-slate-500 text-center py-5 bg-slate-50 rounded-xl border border-dashed border-slate-200">
+                 ยังไม่มี Gateway Key — สร้างคีย์เพื่อให้แอปอื่นเรียก Gemini ผ่าน Worklog Hub
+               </p>
+             ) : (
+@@ -265,7 +324,7 @@ const ai = new GoogleGenAI({
+                     >
+                       <div className="flex flex-wrap items-start justify-between gap-2">
+                         <div className="min-w-0 space-y-0.5">
+-                          <div className="flex items-center gap-2">
++                          <div className="flex flex-wrap items-center gap-1.5">
+                             <span className="text-sm font-semibold text-slate-900">{k.name}</span>
+                             <code className="px-1.5 py-0.5 rounded bg-slate-100 text-[10px] font-mono text-slate-600">
+                               {k.key_prefix}
+@@ -281,11 +340,11 @@ const ai = new GoogleGenAI({
+                           )}
+                         </div>
+ 
+-                        <div className="flex items-center gap-1 shrink-0">
++                        <div className="flex items-center gap-1.5 shrink-0">
+                           <button
+                             type="button"
+                             onClick={() => handleEditBudget(k)}
+-                            className="px-2 py-1 rounded-lg border border-slate-200 text-[11px] font-medium text-slate-600 hover:bg-slate-50"
++                            className="px-2.5 py-1.5 sm:py-1 rounded-lg border border-slate-200 text-[11px] font-medium text-slate-600 hover:bg-slate-50"
+                           >
+                             ตั้งงบ
+                           </button>
+@@ -293,21 +352,21 @@ const ai = new GoogleGenAI({
+                             type="button"
+                             onClick={() => handleToggleActive(k)}
+                             title={k.is_active ? 'ปิดการใช้งาน' : 'เปิดใช้งาน'}
+-                            className={`p-1.5 rounded-lg border ${
++                            className={`p-2 sm:p-1.5 rounded-lg border ${
+                               k.is_active
+                                 ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                                 : 'border-slate-200 bg-white text-slate-400'
+                             }`}
+                           >
+-                            <Power className="w-3.5 h-3.5" />
++                            <Power className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+                           </button>
+                           <button
+                             type="button"
+                             onClick={() => handleDelete(k)}
+-                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"
++                            className="p-2 sm:p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"
+                             title="ลบ Key"
+                           >
+-                            <Trash2 className="w-3.5 h-3.5" />
++                            <Trash2 className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+                           </button>
+                         </div>
+                       </div>
+@@ -330,6 +389,84 @@ const ai = new GoogleGenAI({
+               </div>
+             )}
+           </div>
++
++          {/* Collapsible Base URL + Multi-language Snippets */}
++          <div className="rounded-xl border border-slate-200 bg-slate-50/70 overflow-hidden">
++            <button
++              type="button"
++              onClick={() => setShowGuide((v) => !v)}
++              className="w-full px-3.5 py-2.5 flex items-center justify-between text-xs font-semibold text-slate-800 hover:bg-slate-100/70"
++            >
++              <span className="inline-flex items-center gap-1.5">
++                <Terminal className="w-3.5 h-3.5 text-indigo-600" />
++                Proxy Base URL และตัวอย่างการเชื่อมต่อ
++              </span>
++              {showGuide ? <ChevronUp className="w-4 h-4 text-slate-400" /> : <ChevronDown className="w-4 h-4 text-slate-400" />}
++            </button>
++
++            {showGuide && (
++              <div className="px-3.5 pb-3.5 pt-1 space-y-3 border-t border-slate-200/80">
++                <div className="flex items-center justify-between gap-2 bg-white px-2.5 py-1.5 rounded-lg border border-slate-200">
++                  <div className="min-w-0">
++                    <span className="text-[10px] font-semibold text-indigo-600 uppercase block">Base URL</span>
++                    <code className="text-[11px] font-mono text-slate-700 break-all">{proxyBaseUrl}</code>
++                  </div>
++                  <button
++                    type="button"
++                    onClick={async () => {
++                      await navigator.clipboard.writeText(proxyBaseUrl);
++                      setCopiedEndpoint(true);
++                      setTimeout(() => setCopiedEndpoint(false), 1800);
++                    }}
++                    className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-[11px] font-medium text-slate-700 shrink-0"
++                  >
++                    {copiedEndpoint ? 'คัดลอกแล้ว' : 'Copy'}
++                  </button>
++                </div>
++
++                <div className="space-y-1.5">
++                  <div className="flex items-center justify-between gap-2 flex-wrap">
++                    <div className="flex items-center gap-1 overflow-x-auto">
++                      {(['node', 'python', 'curl'] as const).map((t) => (
++                        <button
++                          key={t}
++                          type="button"
++                          onClick={() => setSnippetTab(t)}
++                          className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition whitespace-nowrap ${
++                            snippetTab === t
++                              ? 'bg-slate-900 text-white'
++                              : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
++                          }`}
++                        >
++                          {snippets[t].label}
++                        </button>
++                      ))}
++                    </div>
++                    <button
++                      type="button"
++                      onClick={async () => {
++                        await navigator.clipboard.writeText(snippets[snippetTab].code);
++                        setCopiedSnippet(true);
++                        setTimeout(() => setCopiedSnippet(false), 1800);
++                      }}
++                      className="inline-flex items-center gap-1 text-[11px] font-medium text-indigo-600 hover:underline"
++                    >
++                      {copiedSnippet ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
++                      {copiedSnippet ? 'คัดลอกโค้ดแล้ว' : 'คัดลอกโค้ด'}
++                    </button>
++                  </div>
++                  <pre className="p-2.5 rounded-lg bg-slate-900 text-slate-100 text-[11px] leading-relaxed overflow-x-auto">
++                    {snippets[snippetTab].code}
++                  </pre>
++                  {!newRawKey && (
++                    <p className="text-[10px] text-slate-500">
++                      * แทนที่ <code className="font-mono">wl_gw_YOUR_GATEWAY_KEY</code> ด้วยคีย์ของคุณ (เมื่อสร้างคีย์ใหม่ ระบบจะใส่คีย์จริงในโค้ดให้อัตโนมัติ)
++                    </p>
++                  )}
++                </div>
++              </div>
++            )}
++          </div>
+         </div>
+       </div>
+     </div>
+diff --git a/frontend/src/components/OnboardingChecklist.tsx b/frontend/src/components/OnboardingChecklist.tsx
+new file mode 100644
+index 0000000..e3019d3
+--- /dev/null
++++ b/frontend/src/components/OnboardingChecklist.tsx
+@@ -0,0 +1,337 @@
++import React, { useEffect, useState } from 'react';
++import {
++  Bell,
++  CheckCircle2,
++  ChevronDown,
++  ChevronUp,
++  Circle,
++  ExternalLink,
++  FolderPlus,
++  GitBranch,
++  KeyRound,
++  Smartphone,
++  Sparkles,
++  X,
++} from 'lucide-react';
++import type { UserProfile } from '../types';
++import { api } from '../api/client';
++import { isIosBrowserWithoutPwa, requestAndRegisterFcmToken } from '../lib/firebase';
++
++interface OnboardingChecklistProps {
++  user: UserProfile;
++  projectCount: number;
++  workItemCount: number;
++  onOpenSettings: () => void;
++  onNavigate: (tab: 'projects' | 'repositories') => void;
++  onAddWorkItem: () => void;
++}
++
++export const OnboardingChecklist: React.FC<OnboardingChecklistProps> = ({
++  user,
++  projectCount,
++  workItemCount,
++  onOpenSettings,
++  onNavigate,
++  onAddWorkItem,
++}) => {
++  const storageKey = `worklog_onboarding_dismissed_${user.id}`;
++  const [dismissed, setDismissed] = useState(() => {
++    try {
++      return localStorage.getItem(storageKey) === '1';
++    } catch {
++      return false;
++    }
++  });
++  const [collapsed, setCollapsed] = useState(false);
++  const [hasActiveRepo, setHasActiveRepo] = useState(false);
++  const [pushReady, setPushReady] = useState(() =>
++    typeof Notification !== 'undefined' ? Notification.permission === 'granted' : false
++  );
++  const [enablingPush, setEnablingPush] = useState(false);
++  const [pushMsg, setPushMsg] = useState('');
++
++  useEffect(() => {
++    if (dismissed) return;
++    api
++      .listRepositories()
++      .then((res) => setHasActiveRepo(res.items.length > 0))
++      .catch(() => {});
++  }, [dismissed]);
++
++  if (dismissed) return null;
++
++  const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
++  const isIos =
++    /iPad|iPhone|iPod/.test(ua) ||
++    (typeof document !== 'undefined' && ua.includes('Mac') && 'ontouchend' in document);
++  const iosNeedsPwa = isIosBrowserWithoutPwa();
++
++  const steps = [
++    {
++      id: 'gemini',
++      done: Boolean(user.has_gemini_key),
++      title: 'ตั้งค่า Gemini API Key ส่วนตัว',
++      desc: 'จำเป็นสำหรับ AI Chat, สรุปงาน, เกลารายงาน และตรวจ Commit (เข้ารหัสเก็บแยกเฉพาะบัญชีคุณ)',
++    },
++    {
++      id: 'project',
++      done: projectCount > 0,
++      title: 'สร้างโปรเจกต์แรกของคุณ',
++      desc: 'ใช้จัดกลุ่มงานและผูก Repository (เช่น ชื่อระบบหรือชื่อแอปที่ดูแล)',
++    },
++    {
++      id: 'work',
++      done: hasActiveRepo || workItemCount > 0,
++      title: 'เชื่อมต่อ Git Repository หรือบันทึกงานแรก',
++      desc: 'ดึง Commit อัตโนมัติด้วยอีเมลของคุณ หรือกดบันทึกงานด้วยตัวเองก็ได้',
++    },
++    {
++      id: 'push',
++      done: pushReady,
++      title: 'เปิดรับแจ้งเตือนบนมือถือ / คอม (PWA Push)',
++      desc:
++        iosNeedsPwa
++          ? 'บน iPhone: กดปุ่ม "แชร์" ใน Safari → "เพิ่มไปยังหน้าจอโฮม" แล้วเปิดแอปจากไอคอนก่อนกดเปิดแจ้งเตือน'
++          : 'รับแจ้งเตือนสรุปงานประจำสัปดาห์และ Webhook ทันทีบนอุปกรณ์นี้',
++    },
++  ];
++
++  const completedCount = steps.filter((s) => s.done).length;
++  const allDone = completedCount === steps.length;
++
++  const handleDismiss = () => {
++    try {
++      localStorage.setItem(storageKey, '1');
++    } catch {
++      // Ignore storage error
++    }
++    setDismissed(true);
++  };
++
++  const handleEnablePush = async () => {
++    setEnablingPush(true);
++    setPushMsg('');
++    try {
++      const res = await requestAndRegisterFcmToken();
++      if (res.ok) {
++        setPushReady(true);
++        setPushMsg('เปิดรับแจ้งเตือนบนอุปกรณ์นี้สำเร็จแล้ว!');
++      } else {
++        setPushMsg(res.message);
++      }
++    } catch (err) {
++      setPushMsg(err instanceof Error ? err.message : 'เปิดรับแจ้งเตือนไม่สำเร็จ');
++    } finally {
++      setEnablingPush(false);
++    }
++  };
++
++  return (
++    <div className="mb-4 rounded-2xl border border-indigo-200/80 bg-gradient-to-br from-indigo-50/90 via-white to-sky-50/70 shadow-sm overflow-hidden">
++      <div className="px-4 py-3 flex items-center justify-between gap-2">
++        <button
++          type="button"
++          onClick={() => setCollapsed((v) => !v)}
++          className="flex items-center gap-2.5 min-w-0 text-left flex-1"
++        >
++          <div className="w-8 h-8 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0">
++            <Sparkles className="w-4 h-4" />
++          </div>
++          <div className="min-w-0">
++            <div className="flex flex-wrap items-center gap-2">
++              <h2 className="text-sm font-semibold text-slate-900">
++                เริ่มต้นใช้งาน Worklog Hub
++              </h2>
++              <span
++                className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
++                  allDone
++                    ? 'bg-emerald-100 text-emerald-800'
++                    : 'bg-indigo-100 text-indigo-800'
++                }`}
++              >
++                {completedCount}/{steps.length} ขั้นตอน
++              </span>
++            </div>
++            <p className="text-[11px] text-slate-500 truncate">
++              {allDone
++                ? 'ตั้งค่าครบทุกขั้นตอนแล้ว! พร้อมใช้งาน Worklog Hub เต็มรูปแบบ'
++                : 'ทำตาม 4 ขั้นตอนสั้นๆ เพื่อใช้งาน AI, Git Sync และแจ้งเตือนครบระบบ'}
++            </p>
++          </div>
++        </button>
++
++        <div className="flex items-center gap-1 shrink-0">
++          <button
++            type="button"
++            onClick={() => setCollapsed((v) => !v)}
++            title={collapsed ? 'ขยายดูขั้นตอน' : 'พับเก็บ'}
++            className="p-2 rounded-lg text-slate-500 hover:bg-white/80"
++          >
++            {collapsed ? <ChevronDown className="w-4 h-4" /> : <ChevronUp className="w-4 h-4" />}
++          </button>
++          <button
++            type="button"
++            onClick={handleDismiss}
++            title="ซ่อนคำแนะนำนี้"
++            className="p-2 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-white/80"
++          >
++            <X className="w-4 h-4" />
++          </button>
++        </div>
++      </div>
++
++      {/* Progress bar */}
++      <div className="h-1 bg-indigo-100/80 w-full">
++        <div
++          className={`h-full transition-all duration-300 ${allDone ? 'bg-emerald-500' : 'bg-indigo-600'}`}
++          style={{ width: `${(completedCount / steps.length) * 100}%` }}
++        />
++      </div>
++
++      {!collapsed && (
++        <div className="p-3 sm:p-4 grid grid-cols-1 md:grid-cols-2 gap-2.5">
++          {/* Step 1: Gemini Key */}
++          <div
++            className={`p-3 rounded-xl border flex flex-col justify-between gap-2.5 ${
++              steps[0].done ? 'bg-emerald-50/50 border-emerald-200/80' : 'bg-white border-slate-200'
++            }`}
++          >
++            <div className="flex items-start gap-2.5">
++              {steps[0].done ? (
++                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
++              ) : (
++                <Circle className="w-4 h-4 text-slate-300 shrink-0 mt-0.5" />
++              )}
++              <div className="min-w-0">
++                <p className="text-xs font-semibold text-slate-900">1. {steps[0].title}</p>
++                <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">{steps[0].desc}</p>
++              </div>
++            </div>
++            {!steps[0].done && (
++              <div className="flex flex-wrap items-center gap-2 pl-6">
++                <button
++                  type="button"
++                  onClick={onOpenSettings}
++                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium"
++                >
++                  <KeyRound className="w-3.5 h-3.5" /> ตั้งค่า Gemini Key
++                </button>
++                <a
++                  href="https://aistudio.google.com/apikey"
++                  target="_blank"
++                  rel="noreferrer"
++                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs text-slate-700"
++                >
++                  ขอคีย์ฟรีที่ AI Studio <ExternalLink className="w-3 h-3" />
++                </a>
++              </div>
++            )}
++          </div>
++
++          {/* Step 2: Project */}
++          <div
++            className={`p-3 rounded-xl border flex flex-col justify-between gap-2.5 ${
++              steps[1].done ? 'bg-emerald-50/50 border-emerald-200/80' : 'bg-white border-slate-200'
++            }`}
++          >
++            <div className="flex items-start gap-2.5">
++              {steps[1].done ? (
++                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
++              ) : (
++                <Circle className="w-4 h-4 text-slate-300 shrink-0 mt-0.5" />
++              )}
++              <div className="min-w-0">
++                <p className="text-xs font-semibold text-slate-900">2. {steps[1].title}</p>
++                <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">{steps[1].desc}</p>
++              </div>
++            </div>
++            {!steps[1].done && (
++              <div className="pl-6">
++                <button
++                  type="button"
++                  onClick={() => onNavigate('projects')}
++                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium"
++                >
++                  <FolderPlus className="w-3.5 h-3.5" /> ไปสร้างโปรเจกต์
++                </button>
++              </div>
++            )}
++          </div>
++
++          {/* Step 3: Git Repo or Work Item */}
++          <div
++            className={`p-3 rounded-xl border flex flex-col justify-between gap-2.5 ${
++              steps[2].done ? 'bg-emerald-50/50 border-emerald-200/80' : 'bg-white border-slate-200'
++            }`}
++          >
++            <div className="flex items-start gap-2.5">
++              {steps[2].done ? (
++                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
++              ) : (
++                <Circle className="w-4 h-4 text-slate-300 shrink-0 mt-0.5" />
++              )}
++              <div className="min-w-0">
++                <p className="text-xs font-semibold text-slate-900">3. {steps[2].title}</p>
++                <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">{steps[2].desc}</p>
++              </div>
++            </div>
++            {!steps[2].done && (
++              <div className="flex flex-wrap items-center gap-2 pl-6">
++                <button
++                  type="button"
++                  onClick={() => onNavigate('repositories')}
++                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium"
++                >
++                  <GitBranch className="w-3.5 h-3.5" /> เชื่อมต่อ Git Repo
++                </button>
++                <button
++                  type="button"
++                  onClick={onAddWorkItem}
++                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs text-slate-700"
++                >
++                  หรือบันทึกงานเอง
++                </button>
++              </div>
++            )}
++          </div>
++
++          {/* Step 4: PWA Push Notification */}
++          <div
++            className={`p-3 rounded-xl border flex flex-col justify-between gap-2.5 ${
++              steps[3].done ? 'bg-emerald-50/50 border-emerald-200/80' : 'bg-white border-slate-200'
++            }`}
++          >
++            <div className="flex items-start gap-2.5">
++              {steps[3].done ? (
++                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
++              ) : (
++                <Circle className="w-4 h-4 text-slate-300 shrink-0 mt-0.5" />
++              )}
++              <div className="min-w-0">
++                <p className="text-xs font-semibold text-slate-900 flex items-center gap-1">
++                  4. {steps[3].title}
++                  {isIos && <Smartphone className="w-3.5 h-3.5 text-indigo-500 shrink-0" />}
++                </p>
++                <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">{steps[3].desc}</p>
++                {pushMsg && <p className="text-[11px] text-indigo-700 font-medium mt-1">{pushMsg}</p>}
++              </div>
++            </div>
++            {!steps[3].done && (
++              <div className="pl-6">
++                <button
++                  type="button"
++                  disabled={enablingPush}
++                  onClick={handleEnablePush}
++                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-medium disabled:opacity-50"
++                >
++                  <Bell className="w-3.5 h-3.5" />
++                  {enablingPush ? 'กำลังเปิดรับแจ้งเตือน...' : 'เปิดรับแจ้งเตือนบนเครื่องนี้'}
++                </button>
++              </div>
++            )}
++          </div>
++        </div>
++      )}
++    </div>
++  );
++};
+diff --git a/frontend/src/components/QuickGuideModal.tsx b/frontend/src/components/QuickGuideModal.tsx
+new file mode 100644
+index 0000000..03da2c4
+--- /dev/null
++++ b/frontend/src/components/QuickGuideModal.tsx
+@@ -0,0 +1,282 @@
++import React, { useState } from 'react';
++import {
++  Bell,
++  Bot,
++  BookOpen,
++  GitBranch,
++  KeyRound,
++  Smartphone,
++  Sparkles,
++  Webhook,
++  X,
++  Zap,
++} from 'lucide-react';
++
++type GuideTab = 'start' | 'ai-chat' | 'git' | 'keys';
++
++interface QuickGuideModalProps {
++  open: boolean;
++  onClose: () => void;
++  onOpenSettings: () => void;
++  onNavigate: (tab: 'dashboard' | 'analytics' | 'ai-usage' | 'repositories' | 'projects') => void;
++}
++
++export const QuickGuideModal: React.FC<QuickGuideModalProps> = ({
++  open,
++  onClose,
++  onOpenSettings,
++  onNavigate,
++}) => {
++  const [tab, setTab] = useState<GuideTab>('start');
++
++  if (!open) return null;
++
++  const tabs: Array<{ key: GuideTab; label: string; icon: React.ReactNode }> = [
++    { key: 'start', label: 'เริ่มต้น & iPhone', icon: <Smartphone className="w-3.5 h-3.5" /> },
++    { key: 'ai-chat', label: 'บันทึกงาน & AI', icon: <Bot className="w-3.5 h-3.5" /> },
++    { key: 'git', label: 'Git & โปรเจกต์', icon: <GitBranch className="w-3.5 h-3.5" /> },
++    { key: 'keys', label: 'Webhook & Gateway', icon: <KeyRound className="w-3.5 h-3.5" /> },
++  ];
++
++  return (
++    <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-end sm:items-center justify-center sm:p-4">
++      <div className="bg-white rounded-t-2xl sm:rounded-2xl shadow-xl w-full max-w-2xl max-h-[90dvh] flex flex-col overflow-hidden">
++        <div className="flex items-center justify-between px-4 sm:px-5 py-3.5 border-b border-slate-200 shrink-0">
++          <div className="flex items-center gap-2 min-w-0">
++            <div className="w-8 h-8 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
++              <BookOpen className="w-4 h-4" />
++            </div>
++            <div className="min-w-0">
++              <h2 className="text-sm sm:text-base font-semibold text-slate-900 truncate">
++                คู่มือการใช้งาน Worklog Hub
++              </h2>
++              <p className="text-[11px] text-slate-500 truncate">
++                สรุปฟีเจอร์สำคัญและวิธีเริ่มต้นสำหรับสมาชิกใหม่
++              </p>
++            </div>
++          </div>
++          <button
++            type="button"
++            onClick={onClose}
++            className="p-2 rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 shrink-0"
++          >
++            <X className="w-5 h-5" />
++          </button>
++        </div>
++
++        <div className="px-4 sm:px-5 pt-2.5 border-b border-slate-200 flex items-center gap-2 overflow-x-auto no-scrollbar shrink-0">
++          {tabs.map((t) => (
++            <button
++              key={t.key}
++              type="button"
++              onClick={() => setTab(t.key)}
++              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium border-b-2 transition whitespace-nowrap shrink-0 ${
++                tab === t.key
++                  ? 'border-indigo-600 text-indigo-700'
++                  : 'border-transparent text-slate-500 hover:text-slate-800'
++              }`}
++            >
++              {t.icon}
++              {t.label}
++            </button>
++          ))}
++        </div>
++
++        <div className="p-4 sm:p-5 overflow-y-auto space-y-4 text-xs sm:text-sm text-slate-700 flex-1">
++          {tab === 'start' && (
++            <div className="space-y-3.5">
++              <div className="p-3.5 rounded-xl bg-indigo-50/70 border border-indigo-200/80 space-y-1.5">
++                <p className="font-semibold text-indigo-950 flex items-center gap-1.5 text-xs sm:text-sm">
++                  <Smartphone className="w-4 h-4 text-indigo-600 shrink-0" />
++                  วิธีติดตั้งบน iPhone เพื่อรับแจ้งเตือน Push
++                </p>
++                <ol className="list-decimal list-inside space-y-1 text-xs text-indigo-900/90 leading-relaxed">
++                  <li>เปิดเว็บ Worklog Hub ด้วย <strong>Safari</strong> บน iPhone</li>
++                  <li>กดปุ่ม <strong>แชร์ (Share)</strong> ที่แถบด้านล่าง แล้วเลือก <strong>เพิ่มไปยังหน้าจอโฮม (Add to Home Screen)</strong></li>
++                  <li>เปิดแอปจากไอคอนบนหน้าจอโฮม แล้วกดเปิดแจ้งเตือนในแถบตั้งค่าหรือ Checklist</li>
++                </ol>
++              </div>
++
++              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
++                <p className="font-semibold text-slate-900 flex items-center gap-1.5 text-xs sm:text-sm">
++                  <KeyRound className="w-4 h-4 text-amber-600 shrink-0" />
++                  ทำไมต้องใส่ Personal Gemini API Key?
++                </p>
++                <p className="text-xs text-slate-600 leading-relaxed">
++                  Worklog Hub แยกโควตา AI และค่าใช้จ่ายตามบัญชีผู้ใช้แต่ละคน คีย์ของคุณจะถูกเข้ารหัสเก็บไว้เฉพาะบัญชีของคุณเท่านั้น และใช้กับ AI Chat, เกลารายงาน, ตรวจความเสี่ยง Commit และสรุปรายสัปดาห์อัตโนมัติ
++                </p>
++                <div className="pt-1">
++                  <button
++                    type="button"
++                    onClick={() => {
++                      onClose();
++                      onOpenSettings();
++                    }}
++                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium"
++                  >
++                    <KeyRound className="w-3.5 h-3.5" /> ไปตั้งค่า Gemini Key / แจ้งเตือน
++                  </button>
++                </div>
++              </div>
++
++              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
++                <p className="font-semibold text-slate-900 flex items-center gap-1.5 text-xs sm:text-sm">
++                  <Bell className="w-4 h-4 text-emerald-600 shrink-0" />
++                  การแจ้งเตือนสรุปงานประจำสัปดาห์
++                </p>
++                <p className="text-xs text-slate-600 leading-relaxed">
++                  ระบบจะสรุปผลงานตลอดสัปดาห์ให้อัตโนมัติทุกวันเสาร์ตอนเย็น (เมื่อคุณตั้งค่า Gemini API Key และเปิดรับแจ้งเตือนบนอุปกรณ์ไว้แล้ว)
++                </p>
++              </div>
++            </div>
++          )}
++
++          {tab === 'ai-chat' && (
++            <div className="space-y-3.5">
++              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
++                <p className="font-semibold text-slate-900 flex items-center gap-1.5 text-xs sm:text-sm">
++                  <Sparkles className="w-4 h-4 text-indigo-600 shrink-0" />
++                  ตัวอย่างการพิมพ์คุยกับ AI Chat
++                </p>
++                <ul className="space-y-1.5 text-xs text-slate-600">
++                  <li className="p-2 rounded-lg bg-white border border-slate-200">
++                    <span className="font-medium text-slate-800">บันทึกหลายงานรวดเดียว:</span>{' '}
++                    &ldquo;วันนี้ประชุมวางแผน API 2 ชม. และแก้บั๊กหน้า login เสร็จแล้ว&rdquo;
++                  </li>
++                  <li className="p-2 rounded-lg bg-white border border-slate-200">
++                    <span className="font-medium text-slate-800">ระบุวันที่ย้อนหลัง:</span>{' '}
++                    &ldquo;บันทึกงานเมื่อวาน: อัปเดตเอกสารคู่มือลูกค้า โปรเจกต์ SCMS&rdquo;
++                  </li>
++                  <li className="p-2 rounded-lg bg-white border border-slate-200">
++                    <span className="font-medium text-slate-800">ถามสรุปข้อมูล:</span>{' '}
++                    &ldquo;สรุปงานเดือนนี้ทั้งหมดแยกตามโปรเจกต์ให้หน่อย&rdquo;
++                  </li>
++                </ul>
++              </div>
++
++              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
++                <div className="p-3 rounded-xl border border-slate-200 bg-white space-y-1">
++                  <p className="font-semibold text-slate-900 text-xs">สรุปรายงาน &amp; ส่งออก PNG</p>
++                  <p className="text-[11px] text-slate-600 leading-relaxed">
++                    กดปุ่ม <strong>สรุปรายงาน AI</strong> ในหน้า Timeline หรือไปที่หน้า <strong>Analytics &amp; ปฏิทิน</strong> เพื่อดูภาพรวมรายสัปดาห์และดาวน์โหลดเป็นรูปภาพ PNG ส่งเข้ากลุ่มแชตได้ทันที
++                  </p>
++                </div>
++                <div className="p-3 rounded-xl border border-slate-200 bg-white space-y-1">
++                  <p className="font-semibold text-slate-900 text-xs">ตรวจความเสี่ยง Commit (Risk Review)</p>
++                  <p className="text-[11px] text-slate-600 leading-relaxed">
++                    บนการ์ดงานที่มาจาก Git สามารถกดปุ่ม <strong>วิเคราะห์ความเสี่ยง</strong> เพื่อให้ AI ตรวจสอบไฟล์ที่แก้และเตือนจุดที่อาจกระทบระบบจริง
++                  </p>
++                </div>
++              </div>
++            </div>
++          )}
++
++          {tab === 'git' && (
++            <div className="space-y-3.5">
++              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
++                <p className="font-semibold text-slate-900 text-xs sm:text-sm">
++                  1. สร้างโปรเจกต์ก่อนเชื่อมต่อ Git
++                </p>
++                <p className="text-xs text-slate-600 leading-relaxed">
++                  ไปที่เมนู <strong>โปรเจกต์ &amp; หัวข้อ</strong> เพื่อสร้างโปรเจกต์ของงานที่คุณดูแล (เช่น Backend, Frontend, Mobile) เพื่อให้ระบบจัดกลุ่ม Commit และงาน Non-Code ได้ตรงหมวด
++                </p>
++              </div>
++
++              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
++                <p className="font-semibold text-slate-900 text-xs sm:text-sm">
++                  2. ดึง Commit เฉพาะของคุณด้วย Author Emails
++                </p>
++                <p className="text-xs text-slate-600 leading-relaxed">
++                  หากคุณและเพื่อนร่วมทีมใช้ Repository เดียวกัน ระบบจะกรองเฉพาะ Commit ที่ตรงกับอีเมลในช่อง{' '}
++                  <strong>Author Emails</strong> ของคุณ (ตรวจสอบได้ด้วยคำสั่ง{' '}
++                  <code className="px-1 py-0.5 bg-white border border-slate-200 rounded text-[11px]">
++                    git config user.email
++                  </code>
++                  ) ข้อมูลงานจึงแยกเป็นส่วนตัว ไม่ปะปนกัน
++                </p>
++              </div>
++
++              <div className="flex flex-wrap gap-2">
++                <button
++                  type="button"
++                  onClick={() => {
++                    onClose();
++                    onNavigate('projects');
++                  }}
++                  className="px-3 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700"
++                >
++                  ไปหน้าโปรเจกต์
++                </button>
++                <button
++                  type="button"
++                  onClick={() => {
++                    onClose();
++                    onNavigate('repositories');
++                  }}
++                  className="px-3 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium"
++                >
++                  ไปหน้า Git Repos
++                </button>
++              </div>
++            </div>
++          )}
++
++          {tab === 'keys' && (
++            <div className="space-y-3.5">
++              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
++                <p className="font-semibold text-slate-900 flex items-center gap-1.5 text-xs sm:text-sm">
++                  <Webhook className="w-4 h-4 text-indigo-600 shrink-0" />
++                  Webhook Keys (แจ้งเตือนเข้ามือถือ)
++                </p>
++                <p className="text-xs text-slate-600 leading-relaxed">
++                  ใช้รับการแจ้งเตือนจากระบบภายนอก เช่น GitHub Actions, Jenkins, Cronjob, สคริปต์ Backup หรือ Grafana Alert ให้เด้งแจ้งเตือนเข้ามือถือคุณทันที โดยไม่ต้องเปิดเผยรหัสผ่านบัญชี
++                </p>
++                <button
++                  type="button"
++                  onClick={() => {
++                    onClose();
++                    onOpenSettings();
++                  }}
++                  className="mt-1 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-medium"
++                >
++                  เปิดหน้า Webhook Keys
++                </button>
++              </div>
++
++              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
++                <p className="font-semibold text-slate-900 flex items-center gap-1.5 text-xs sm:text-sm">
++                  <Zap className="w-4 h-4 text-amber-600 shrink-0" />
++                  AI Gateway Keys (เรียก Gemini จากสคริปต์ภายนอก)
++                </p>
++                <p className="text-xs text-slate-600 leading-relaxed">
++                  ออกคีย์ <code className="px-1 py-0.5 bg-white border border-slate-200 rounded text-[11px]">wl_gw_...</code>{' '}
++                  เพื่อให้บอทหรือสคริปต์ของคุณเรียกใช้งาน Gemini ผ่าน Worklog Hub โดยใช้ Personal Gemini Key ของคุณเป็นตัวจริง และบันทึก Token/ค่าใช้จ่ายรวมไว้ในหน้า AI Usage
++                </p>
++                <button
++                  type="button"
++                  onClick={() => {
++                    onClose();
++                    onNavigate('ai-usage');
++                  }}
++                  className="mt-1 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium"
++                >
++                  ไปหน้า AI Usage &amp; Gateway Keys
++                </button>
++              </div>
++            </div>
++          )}
++        </div>
++
++        <div className="px-4 sm:px-5 py-3 border-t border-slate-200 bg-slate-50 flex justify-end shrink-0 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
++          <button
++            type="button"
++            onClick={onClose}
++            className="w-full sm:w-auto px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-medium"
++          >
++            เข้าใจแล้ว
++          </button>
++        </div>
++      </div>
++    </div>
++  );
++};
+diff --git a/frontend/src/components/WorkItemModal.tsx b/frontend/src/components/WorkItemModal.tsx
+index 8b9769d..1282a06 100644
+--- a/frontend/src/components/WorkItemModal.tsx
++++ b/frontend/src/components/WorkItemModal.tsx
+@@ -155,6 +155,7 @@ export const WorkItemModal: React.FC<WorkItemModalProps> = ({
+                 onChange={(e) => setStartedDate(e.target.value)}
+                 className="w-full min-w-0 max-w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+               />
++              <p className="mt-1 text-[11px] text-slate-400">ใส่เฉพาะงานที่ใช้เวลาทำหลายวัน เพื่อแสดงช่วงวันบนปฏิทิน</p>
+             </div>
+ 
+             <div className="min-w-0">
+diff --git a/frontend/src/pages/AiUsagePage.tsx b/frontend/src/pages/AiUsagePage.tsx
+index c1a3b61..4382a2d 100644
+--- a/frontend/src/pages/AiUsagePage.tsx
++++ b/frontend/src/pages/AiUsagePage.tsx
+@@ -43,7 +43,15 @@ function formatDateTimeTh(iso: string) {
+   });
+ }
+ 
+-export const AiUsagePage: React.FC = () => {
++interface AiUsagePageProps {
++  hasGeminiKey?: boolean;
++  onOpenSettings?: () => void;
++}
++
++export const AiUsagePage: React.FC<AiUsagePageProps> = ({
++  hasGeminiKey = true,
++  onOpenSettings,
++}) => {
+   const [days, setDays] = useState<number>(30);
+   const [feature, setFeature] = useState('');
+   const [thbRate, setThbRate] = useState<number>(() => getSavedThbRate(35));
+@@ -500,7 +508,12 @@ export const AiUsagePage: React.FC = () => {
+           </>
+         )}
+       </div>
+-      <GatewayKeysModal open={keysModalOpen} onClose={() => setKeysModalOpen(false)} />
++      <GatewayKeysModal
++        open={keysModalOpen}
++        onClose={() => setKeysModalOpen(false)}
++        hasGeminiKey={hasGeminiKey}
++        onOpenSettings={onOpenSettings}
++      />
+     </div>
+   );
+ };
+diff --git a/frontend/src/pages/DashboardPage.tsx b/frontend/src/pages/DashboardPage.tsx
+index 8b14217..2e9b097 100644
+--- a/frontend/src/pages/DashboardPage.tsx
++++ b/frontend/src/pages/DashboardPage.tsx
+@@ -1,13 +1,14 @@
+ import React, { useCallback, useEffect, useRef, useState } from 'react';
+ import { Bot, GitBranch, ListTodo, Loader2, Plus, RefreshCw } from 'lucide-react';
+ import { api } from '../api/client';
+-import type { Category, CommitRiskLevel, Project, WorkItem, WorkItemFilters, WorkItemStatus } from '../types';
++import type { Category, CommitRiskLevel, Project, UserProfile, WorkItem, WorkItemFilters, WorkItemStatus } from '../types';
+ import { FilterBar } from '../components/FilterBar';
+ import { WorkItemCard } from '../components/WorkItemCard';
+ import { WorkItemModal } from '../components/WorkItemModal';
+ import { AiSummaryModal } from '../components/AiSummaryModal';
+ import { CommitRiskModal } from '../components/CommitRiskModal';
+ import { AiChatPanel } from '../components/AiChatPanel';
++import { OnboardingChecklist } from '../components/OnboardingChecklist';
+ 
+ function formatIso(d: Date) {
+   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+@@ -30,7 +31,17 @@ function getRangePreset(preset: 'this_week' | 'last_week' | 'this_month' | 'all'
+   return { start_date: formatIso(monday), end_date: formatIso(sunday) };
+ }
+ 
+-export const DashboardPage: React.FC = () => {
++interface DashboardPageProps {
++  user: UserProfile;
++  onOpenSettings: () => void;
++  onNavigate: (tab: 'projects' | 'repositories') => void;
++}
++
++export const DashboardPage: React.FC<DashboardPageProps> = ({
++  user,
++  onOpenSettings,
++  onNavigate,
++}) => {
+   const [projects, setProjects] = useState<Project[]>([]);
+   const [categories, setCategories] = useState<Category[]>([]);
+   const [items, setItems] = useState<WorkItem[]>([]);
+@@ -207,6 +218,18 @@ export const DashboardPage: React.FC = () => {
+         </button>
+       </div>
+ 
++      <OnboardingChecklist
++        user={user}
++        projectCount={projects.length}
++        workItemCount={items.length}
++        onOpenSettings={onOpenSettings}
++        onNavigate={onNavigate}
++        onAddWorkItem={() => {
++          setEditingItem(null);
++          setModalOpen(true);
++        }}
++      />
++
+       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+       <div className={`lg:col-span-8 space-y-4 ${mobileView === 'timeline' ? 'block' : 'hidden lg:block'}`}>
+         <div className="flex flex-wrap items-center justify-between gap-2">
+@@ -288,11 +311,42 @@ export const DashboardPage: React.FC = () => {
+             <Loader2 className="w-4 h-4 animate-spin" /> กำลังโหลดรายการงาน...
+           </div>
+         ) : items.length === 0 ? (
+-          <div className="bg-white border border-dashed border-slate-300 rounded-xl p-10 text-center space-y-2">
+-            <p className="text-sm font-medium text-slate-700">ยังไม่มีรายการงานในช่วงเวลาที่เลือก</p>
+-            <p className="text-xs text-slate-500">
+-              ลองพิมพ์บันทึกงานในช่อง AI Chat ด้านขวา, กดปุ่ม &quot;เพิ่มงาน Non-Code&quot; หรือไป Sync Git Repository
+-            </p>
++          <div className="bg-white border border-dashed border-slate-300 rounded-xl p-6 sm:p-10 text-center space-y-3">
++            <div className="w-10 h-10 rounded-full bg-indigo-50 text-indigo-600 flex items-center justify-center mx-auto">
++              <ListTodo className="w-5 h-5" />
++            </div>
++            <div className="space-y-1">
++              <p className="text-sm font-semibold text-slate-800">ยังไม่มีรายการงานในช่วงเวลาที่เลือก</p>
++              <p className="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">
++                เริ่มบันทึกงานได้ทันทีทั้งจากการพิมพ์คุยกับ AI Chat, เพิ่มงาน Non-Code หรือเชื่อมต่อ Git Repository เพื่อดึง Commit อัตโนมัติ
++              </p>
++            </div>
++            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
++              <button
++                type="button"
++                onClick={() => {
++                  setEditingItem(null);
++                  setModalOpen(true);
++                }}
++                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium"
++              >
++                <Plus className="w-3.5 h-3.5" /> เพิ่มงาน Non-Code
++              </button>
++              <button
++                type="button"
++                onClick={() => setMobileView('chat')}
++                className="lg:hidden inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium"
++              >
++                <Bot className="w-3.5 h-3.5" /> พิมพ์บอก AI Chat
++              </button>
++              <button
++                type="button"
++                onClick={() => onNavigate('repositories')}
++                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium"
++              >
++                <GitBranch className="w-3.5 h-3.5" /> ไปหน้า Git Repos
++              </button>
++            </div>
+           </div>
+         ) : (
+           <div className="space-y-3">
+diff --git a/frontend/src/pages/ProjectsPage.tsx b/frontend/src/pages/ProjectsPage.tsx
+index dd6b9a2..7eed31e 100644
+--- a/frontend/src/pages/ProjectsPage.tsx
++++ b/frontend/src/pages/ProjectsPage.tsx
+@@ -215,6 +215,9 @@ export const ProjectsPage: React.FC = () => {
+                 className="rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono"
+               />
+             </div>
++            <p className="text-[11px] text-slate-500">
++              Slug คือรหัสอ้างอิงภาษาอังกฤษ (สร้างอัตโนมัติจากชื่อได้) ใช้จัดกลุ่มงานและให้ AI จับคู่โปรเจกต์ได้แม่นยำขึ้น
++            </p>
+             <div className="flex items-center gap-2">
+               <input
+                 type="text"
+@@ -240,7 +243,13 @@ export const ProjectsPage: React.FC = () => {
+ 
+           <div className="space-y-2">
+             {projects.length === 0 ? (
+-              <p className="text-xs text-slate-500 text-center py-4">ยังไม่มีโปรเจกต์</p>
++              <div className="rounded-xl border border-dashed border-slate-300 p-6 text-center space-y-1.5">
++                <FolderKanban className="w-6 h-6 text-indigo-400 mx-auto" />
++                <p className="text-xs font-semibold text-slate-700">ยังไม่มีโปรเจกต์ในบัญชีของคุณ</p>
++                <p className="text-[11px] text-slate-500">
++                  กรอกชื่อโปรเจกต์ด้านบน เช่น ชื่อระบบ แอป หรือทีมที่ดูแล เพื่อเริ่มจัดกลุ่มงานและเชื่อมต่อ Git Repo
++                </p>
++              </div>
+             ) : (
+               projects.map((p) =>
+                 editingProjId === p.id ? (
+@@ -366,9 +375,14 @@ export const ProjectsPage: React.FC = () => {
+ 
+         {/* Categories Section */}
+         <div className="bg-white border border-slate-200 rounded-xl shadow-sm p-5 space-y-4">
+-          <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
+-            <Tag className="w-4 h-4 text-indigo-600" /> หัวข้องาน ({categories.length})
+-          </h2>
++          <div>
++            <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
++              <Tag className="w-4 h-4 text-indigo-600" /> หัวข้องาน ({categories.length})
++            </h2>
++            <p className="text-[11px] text-slate-500 mt-0.5">
++              เช่น Bugfix, Feature, Meeting, Deploy — AI จะเลือกหรือสร้างหัวข้อให้ตรงกับงานที่คุณพิมพ์อัตโนมัติ
++            </p>
++          </div>
+ 
+           <form onSubmit={handleCreateCategory} className="flex items-center gap-2">
+             <input
+diff --git a/frontend/src/pages/RepositoriesPage.tsx b/frontend/src/pages/RepositoriesPage.tsx
+index 1653995..c66e6e5 100644
+--- a/frontend/src/pages/RepositoriesPage.tsx
++++ b/frontend/src/pages/RepositoriesPage.tsx
+@@ -450,6 +450,7 @@ export const RepositoriesPage: React.FC = () => {
+               onChange={(e) => setBranch(e.target.value)}
+               className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+             />
++            <p className="mt-1 text-[11px] text-slate-500">ระบุ Branch หลักที่ต้องการดึง เช่น main หรือ master</p>
+           </div>
+         </div>
+ 
+@@ -488,6 +489,9 @@ export const RepositoriesPage: React.FC = () => {
+               onChange={(e) => setAuthorEmails(e.target.value)}
+               className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+             />
++            <p className="mt-1 text-[11px] text-slate-500">
++              ใช้กรองเฉพาะ Commit ของคุณ (ดูได้จากคำสั่ง <code className="px-1 bg-slate-100 rounded">git config user.email</code>) แม้เพื่อนในทีมจะเชื่อม Repo เดียวกันก็ไม่ปนกัน
++            </p>
+           </div>
+         </div>
+ 
+@@ -664,7 +668,13 @@ export const RepositoriesPage: React.FC = () => {
+         {loading ? (
+           <div className="p-8 text-center text-sm text-slate-500">กำลังโหลด...</div>
+         ) : repos.length === 0 ? (
+-          <div className="p-8 text-center text-sm text-slate-500">ยังไม่มี Repository ที่เชื่อมต่อ</div>
++          <div className="p-6 sm:p-8 text-center space-y-2">
++            <GitBranch className="w-6 h-6 text-indigo-400 mx-auto" />
++            <p className="text-sm font-semibold text-slate-700">ยังไม่มี Repository ที่เชื่อมต่อ</p>
++            <p className="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">
++              เลือกโปรเจกต์ในฟอร์มด้านบน ใส่ URL และ Author Email ของคุณ แล้วกด <strong>Test Connection</strong> เพื่อตรวจสอบก่อนบันทึกได้เลยครับ
++            </p>
++          </div>
+         ) : (
+           <div className="divide-y divide-slate-200">
+             {repos.map((r) => {

@@ -215,6 +215,9 @@ export const ProjectsPage: React.FC = () => {
                 className="rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono"
               />
             </div>
+            <p className="text-[11px] text-slate-500">
+              Slug คือรหัสอ้างอิงภาษาอังกฤษ (สร้างอัตโนมัติจากชื่อได้) ใช้จัดกลุ่มงานและให้ AI จับคู่โปรเจกต์ได้แม่นยำขึ้น
+            </p>
             <div className="flex items-center gap-2">
               <input
                 type="text"
@@ -240,7 +243,13 @@ export const ProjectsPage: React.FC = () => {
 
           <div className="space-y-2">
             {projects.length === 0 ? (
-              <p className="text-xs text-slate-500 text-center py-4">ยังไม่มีโปรเจกต์</p>
+              <div className="rounded-xl border border-dashed border-slate-300 p-6 text-center space-y-1.5">
+                <FolderKanban className="w-6 h-6 text-indigo-400 mx-auto" />
+                <p className="text-xs font-semibold text-slate-700">ยังไม่มีโปรเจกต์ในบัญชีของคุณ</p>
+                <p className="text-[11px] text-slate-500">
+                  กรอกชื่อโปรเจกต์ด้านบน เช่น ชื่อระบบ แอป หรือทีมที่ดูแล เพื่อเริ่มจัดกลุ่มงานและเชื่อมต่อ Git Repo
+                </p>
+              </div>
             ) : (
               projects.map((p) =>
                 editingProjId === p.id ? (
@@ -366,9 +375,14 @@ export const ProjectsPage: React.FC = () => {
 
         {/* Categories Section */}
         <div className="bg-white border border-slate-200 rounded-xl shadow-sm p-5 space-y-4">
-          <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
-            <Tag className="w-4 h-4 text-indigo-600" /> หัวข้องาน ({categories.length})
-          </h2>
+          <div>
+            <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
+              <Tag className="w-4 h-4 text-indigo-600" /> หัวข้องาน ({categories.length})
+            </h2>
+            <p className="text-[11px] text-slate-500 mt-0.5">
+              เช่น Bugfix, Feature, Meeting, Deploy — AI จะเลือกหรือสร้างหัวข้อให้ตรงกับงานที่คุณพิมพ์อัตโนมัติ
+            </p>
+          </div>
 
           <form onSubmit={handleCreateCategory} className="flex items-center gap-2">
             <input

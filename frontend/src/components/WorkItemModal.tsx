@@ -155,6 +155,7 @@ export const WorkItemModal: React.FC<WorkItemModalProps> = ({
                 onChange={(e) => setStartedDate(e.target.value)}
                 className="w-full min-w-0 max-w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
               />
+              <p className="mt-1 text-[11px] text-slate-400">ใส่เฉพาะงานที่ใช้เวลาทำหลายวัน เพื่อแสดงช่วงวันบนปฏิทิน</p>
             </div>
 
             <div className="min-w-0">

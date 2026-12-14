@@ -43,7 +43,15 @@ function formatDateTimeTh(iso: string) {
   });
 }
 
-export const AiUsagePage: React.FC = () => {
+interface AiUsagePageProps {
+  hasGeminiKey?: boolean;
+  onOpenSettings?: () => void;
+}
+
+export const AiUsagePage: React.FC<AiUsagePageProps> = ({
+  hasGeminiKey = true,
+  onOpenSettings,
+}) => {
   const [days, setDays] = useState<number>(30);
   const [feature, setFeature] = useState('');
   const [thbRate, setThbRate] = useState<number>(() => getSavedThbRate(35));
@@ -500,7 +508,12 @@ export const AiUsagePage: React.FC = () => {
           </>
         )}
       </div>
-      <GatewayKeysModal open={keysModalOpen} onClose={() => setKeysModalOpen(false)} />
+      <GatewayKeysModal
+        open={keysModalOpen}
+        onClose={() => setKeysModalOpen(false)}
+        hasGeminiKey={hasGeminiKey}
+        onOpenSettings={onOpenSettings}
+      />
     </div>
   );
 };

@@ -12,6 +12,7 @@ import {
   updateUserProfile,
   updateUserWebhookKey,
 } from '../services/userService.js';
+import { handleRelayNotification } from '../services/webhookService.js';
 
 const updateProfileSchema = z.object({
   display_name: z.string().min(1).max(120).optional(),
@@ -108,6 +109,15 @@ export async function userRoutes(fastify) {
     const ok = await deleteUserWebhookKey(request.user.userId, request.params.id);
     if (!ok) return reply.code(404).send({ error: 'Webhook key not found.' });
     return { deleted: true };
+  });
+
+  fastify.post('/api/profile/webhook-keys/test', async (request) => {
+    return handleRelayNotification(request.user.userId, {
+      title: '🔔 ทดสอบแจ้งเตือน Webhook สำเร็จ',
+      message: `ระบบสามารถส่งแจ้งเตือนเข้าบัญชี @${request.user.username} และอุปกรณ์ที่ลงทะเบียนไว้ได้เรียบร้อยแล้ว`,
+      source: 'webhook-test',
+      type: 'external_notify',
+    });
   });
 
   // === Admin User Management (Metadata only; zero access to private user worklogs) ===

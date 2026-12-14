@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { BarChart3, Bell, FolderKanban, GitBranch, KeyRound, LayoutDashboard, Loader2, LogOut, Settings, Zap } from 'lucide-react';
+import { BarChart3, Bell, FolderKanban, GitBranch, HelpCircle, KeyRound, LayoutDashboard, Loader2, LogOut, Settings, Zap } from 'lucide-react';
 import { api } from './api/client';
 import type { AppNotification, UserProfile } from './types';
 import { LoginPage } from './pages/LoginPage';
@@ -10,6 +10,7 @@ import { AnalyticsPage } from './pages/AnalyticsPage';
 import { AiUsagePage } from './pages/AiUsagePage';
 import { NotificationDrawer } from './components/NotificationDrawer';
 import { AccountSettingsModal } from './components/AccountSettingsModal';
+import { QuickGuideModal } from './components/QuickGuideModal';
 import {
   isDesktopBrowser,
   listenForegroundMessages,
@@ -23,6 +24,7 @@ export function App() {
   const [authChecked, setAuthChecked] = useState(false);
   const [user, setUser] = useState<UserProfile | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
   const [tab, setTab] = useState<Tab>('dashboard');
   const [notifOpen, setNotifOpen] = useState(false);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
@@ -186,7 +188,16 @@ export function App() {
             </nav>
           </div>
 
-          <div className="flex items-center gap-2 sm:gap-3">
+          <div className="flex items-center gap-1.5 sm:gap-2.5">
+            <button
+              type="button"
+              onClick={() => setGuideOpen(true)}
+              title="คู่มือการใช้งานฉบับย่อ"
+              className="inline-flex items-center gap-1.5 p-2 sm:px-2.5 sm:py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-indigo-600 transition"
+            >
+              <HelpCircle className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+              <span className="hidden sm:inline">คู่มือ</span>
+            </button>
             <button
               type="button"
               onClick={() => {
@@ -245,9 +256,20 @@ export function App() {
       )}
 
       <main className="max-w-7xl w-full mx-auto px-4 sm:px-6 pt-4 pb-24 sm:py-6 flex-1">
-        {tab === 'dashboard' && <DashboardPage />}
+        {tab === 'dashboard' && (
+          <DashboardPage
+            user={user}
+            onOpenSettings={() => setSettingsOpen(true)}
+            onNavigate={(nextTab) => setTab(nextTab)}
+          />
+        )}
         {tab === 'analytics' && <AnalyticsPage />}
-        {tab === 'ai-usage' && <AiUsagePage />}
+        {tab === 'ai-usage' && (
+          <AiUsagePage
+            hasGeminiKey={user.has_gemini_key}
+            onOpenSettings={() => setSettingsOpen(true)}
+          />
+        )}
         {tab === 'repositories' && <RepositoriesPage />}
         {tab === 'projects' && <ProjectsPage />}
       </main>
@@ -282,6 +304,12 @@ export function App() {
         initialExpandedId={initialNotifId}
         onClose={() => setNotifOpen(false)}
         onRefresh={loadNotifications}
+      />
+      <QuickGuideModal
+        open={guideOpen}
+        onClose={() => setGuideOpen(false)}
+        onOpenSettings={() => setSettingsOpen(true)}
+        onNavigate={(nextTab) => setTab(nextTab)}
       />
     </div>
   );

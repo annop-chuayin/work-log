@@ -90,6 +90,11 @@ export const api = {
     }),
   deleteWebhookKey: (id: number) =>
     request<{ deleted: boolean }>(`/api/profile/webhook-keys/${id}`, { method: 'DELETE' }),
+  testWebhookNotification: () =>
+    request<{ ok: boolean; push?: { sent_count: number; failed_count: number; skipped?: boolean } }>(
+      '/api/profile/webhook-keys/test',
+      { method: 'POST' }
+    ),
 
   listAdminUsers: () => request<{ items: UserProfile[] }>('/api/admin/users'),
   createAdminUser: (payload: {

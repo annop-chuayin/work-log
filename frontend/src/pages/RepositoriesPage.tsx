@@ -450,6 +450,7 @@ export const RepositoriesPage: React.FC = () => {
               onChange={(e) => setBranch(e.target.value)}
               className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
             />
+            <p className="mt-1 text-[11px] text-slate-500">ระบุ Branch หลักที่ต้องการดึง เช่น main หรือ master</p>
           </div>
         </div>
 
@@ -488,6 +489,9 @@ export const RepositoriesPage: React.FC = () => {
               onChange={(e) => setAuthorEmails(e.target.value)}
               className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
             />
+            <p className="mt-1 text-[11px] text-slate-500">
+              ใช้กรองเฉพาะ Commit ของคุณ (ดูได้จากคำสั่ง <code className="px-1 bg-slate-100 rounded">git config user.email</code>) แม้เพื่อนในทีมจะเชื่อม Repo เดียวกันก็ไม่ปนกัน
+            </p>
           </div>
         </div>
 
@@ -664,7 +668,13 @@ export const RepositoriesPage: React.FC = () => {
         {loading ? (
           <div className="p-8 text-center text-sm text-slate-500">กำลังโหลด...</div>
         ) : repos.length === 0 ? (
-          <div className="p-8 text-center text-sm text-slate-500">ยังไม่มี Repository ที่เชื่อมต่อ</div>
+          <div className="p-6 sm:p-8 text-center space-y-2">
+            <GitBranch className="w-6 h-6 text-indigo-400 mx-auto" />
+            <p className="text-sm font-semibold text-slate-700">ยังไม่มี Repository ที่เชื่อมต่อ</p>
+            <p className="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">
+              เลือกโปรเจกต์ในฟอร์มด้านบน ใส่ URL และ Author Email ของคุณ แล้วกด <strong>Test Connection</strong> เพื่อตรวจสอบก่อนบันทึกได้เลยครับ
+            </p>
+          </div>
         ) : (
           <div className="divide-y divide-slate-200">
             {repos.map((r) => {

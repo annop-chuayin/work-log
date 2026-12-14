@@ -1,13 +1,14 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Bot, GitBranch, ListTodo, Loader2, Plus, RefreshCw } from 'lucide-react';
 import { api } from '../api/client';
-import type { Category, CommitRiskLevel, Project, WorkItem, WorkItemFilters, WorkItemStatus } from '../types';
+import type { Category, CommitRiskLevel, Project, UserProfile, WorkItem, WorkItemFilters, WorkItemStatus } from '../types';
 import { FilterBar } from '../components/FilterBar';
 import { WorkItemCard } from '../components/WorkItemCard';
 import { WorkItemModal } from '../components/WorkItemModal';
 import { AiSummaryModal } from '../components/AiSummaryModal';
 import { CommitRiskModal } from '../components/CommitRiskModal';
 import { AiChatPanel } from '../components/AiChatPanel';
+import { OnboardingChecklist } from '../components/OnboardingChecklist';
 
 function formatIso(d: Date) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -30,7 +31,17 @@ function getRangePreset(preset: 'this_week' | 'last_week' | 'this_month' | 'all'
   return { start_date: formatIso(monday), end_date: formatIso(sunday) };
 }
 
-export const DashboardPage: React.FC = () => {
+interface DashboardPageProps {
+  user: UserProfile;
+  onOpenSettings: () => void;
+  onNavigate: (tab: 'projects' | 'repositories') => void;
+}
+
+export const DashboardPage: React.FC<DashboardPageProps> = ({
+  user,
+  onOpenSettings,
+  onNavigate,
+}) => {
   const [projects, setProjects] = useState<Project[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [items, setItems] = useState<WorkItem[]>([]);
@@ -207,6 +218,18 @@ export const DashboardPage: React.FC = () => {
         </button>
       </div>
 
+      <OnboardingChecklist
+        user={user}
+        projectCount={projects.length}
+        workItemCount={items.length}
+        onOpenSettings={onOpenSettings}
+        onNavigate={onNavigate}
+        onAddWorkItem={() => {
+          setEditingItem(null);
+          setModalOpen(true);
+        }}
+      />
+
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
       <div className={`lg:col-span-8 space-y-4 ${mobileView === 'timeline' ? 'block' : 'hidden lg:block'}`}>
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -288,11 +311,42 @@ export const DashboardPage: React.FC = () => {
             <Loader2 className="w-4 h-4 animate-spin" /> กำลังโหลดรายการงาน...
           </div>
         ) : items.length === 0 ? (
-          <div className="bg-white border border-dashed border-slate-300 rounded-xl p-10 text-center space-y-2">
-            <p className="text-sm font-medium text-slate-700">ยังไม่มีรายการงานในช่วงเวลาที่เลือก</p>
-            <p className="text-xs text-slate-500">
-              ลองพิมพ์บันทึกงานในช่อง AI Chat ด้านขวา, กดปุ่ม &quot;เพิ่มงาน Non-Code&quot; หรือไป Sync Git Repository
-            </p>
+          <div className="bg-white border border-dashed border-slate-300 rounded-xl p-6 sm:p-10 text-center space-y-3">
+            <div className="w-10 h-10 rounded-full bg-indigo-50 text-indigo-600 flex items-center justify-center mx-auto">
+              <ListTodo className="w-5 h-5" />
+            </div>
+            <div className="space-y-1">
+              <p className="text-sm font-semibold text-slate-800">ยังไม่มีรายการงานในช่วงเวลาที่เลือก</p>
+              <p className="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">
+                เริ่มบันทึกงานได้ทันทีทั้งจากการพิมพ์คุยกับ AI Chat, เพิ่มงาน Non-Code หรือเชื่อมต่อ Git Repository เพื่อดึง Commit อัตโนมัติ
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingItem(null);
+                  setModalOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium"
+              >
+                <Plus className="w-3.5 h-3.5" /> เพิ่มงาน Non-Code
+              </button>
+              <button
+                type="button"
+                onClick={() => setMobileView('chat')}
+                className="lg:hidden inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium"
+              >
+                <Bot className="w-3.5 h-3.5" /> พิมพ์บอก AI Chat
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('repositories')}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium"
+              >
+                <GitBranch className="w-3.5 h-3.5" /> ไปหน้า Git Repos
+              </button>
+            </div>
           </div>
         ) : (
           <div className="space-y-3">

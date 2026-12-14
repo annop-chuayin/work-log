@@ -309,6 +309,28 @@ export const AiChatPanel: React.FC<AiChatPanelProps> = ({
             กำลังประมวลผลด้วย Gemini...
           </div>
         )}
+        {!loadingHistory && messages.length === 1 && messages[0].id === 'welcome' && (
+          <div className="pt-1 space-y-1.5">
+            <p className="text-[11px] font-medium text-slate-400 px-1">แตะเพื่อลองเริ่มต้น:</p>
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                { label: '+ บันทึกงานวันนี้', text: 'วันนี้ทำ ' },
+                { label: 'สรุปงานสัปดาห์นี้', text: 'สรุปงานสัปดาห์นี้ให้หน่อย' },
+                { label: 'สรุปงานเดือนนี้แยกโปรเจกต์', text: 'สรุปงานเดือนนี้แยกตามโปรเจกต์' },
+              ].map((chip) => (
+                <button
+                  key={chip.label}
+                  type="button"
+                  onClick={() => setInput(chip.text)}
+                  className="px-2.5 py-1.5 rounded-full border border-indigo-200 bg-indigo-50/70 hover:bg-indigo-100 text-indigo-700 text-[11px] font-medium transition"
+                >
+                  {chip.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
         <div ref={bottomRef} />
       </div>
 
