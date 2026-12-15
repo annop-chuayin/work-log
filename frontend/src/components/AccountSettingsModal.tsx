@@ -15,12 +15,16 @@ import {
   ChevronDown,
   ChevronUp,
   Send,
+  SlidersHorizontal,
+  Sparkles,
   Terminal,
   Webhook,
   X,
 } from 'lucide-react';
 import { api } from '../api/client';
 import type { UserProfile, UserWebhookKey } from '../types';
+import { AiPreferencesTab } from './AiPreferencesTab';
+import { AdminAiPolicySection } from './AdminAiPolicySection';
 
 interface AccountSettingsModalProps {
   open: boolean;
@@ -29,7 +33,7 @@ interface AccountSettingsModalProps {
   onUserUpdated: (user: UserProfile) => void;
 }
 
-type SettingsTab = 'profile' | 'webhooks' | 'users';
+type SettingsTab = 'profile' | 'ai' | 'webhooks' | 'users' | 'ai-policy';
 
 export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
   open,
@@ -231,7 +235,25 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
 
           <button
             type="button"
-            onClick={() => setTab('webhooks')}
+            onClick={() => {
+              setNotice(null);
+              setTab('ai');
+            }}
+            className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium border-b-2 transition whitespace-nowrap ${
+              tab === 'ai'
+                ? 'border-indigo-600 text-indigo-700'
+                : 'border-transparent text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            <Sparkles className="w-3.5 h-3.5" /> AI &amp; สไตล์
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setNotice(null);
+              setTab('webhooks');
+            }}
             className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium border-b-2 transition whitespace-nowrap ${
               tab === 'webhooks'
                 ? 'border-indigo-600 text-indigo-700'
@@ -242,17 +264,36 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
           </button>
 
           {user.role === 'admin' && (
-            <button
-              type="button"
-              onClick={() => setTab('users')}
-              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium border-b-2 transition whitespace-nowrap ${
-                tab === 'users'
-                  ? 'border-indigo-600 text-indigo-700'
-                  : 'border-transparent text-slate-500 hover:text-slate-800'
-              }`}
-            >
-              <Users className="w-3.5 h-3.5" /> จัดการผู้ใช้ ({allUsers.length})
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  setNotice(null);
+                  setTab('ai-policy');
+                }}
+                className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium border-b-2 transition whitespace-nowrap ${
+                  tab === 'ai-policy'
+                    ? 'border-indigo-600 text-indigo-700'
+                    : 'border-transparent text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" /> คุมโมเดล AI
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setNotice(null);
+                  setTab('users');
+                }}
+                className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium border-b-2 transition whitespace-nowrap ${
+                  tab === 'users'
+                    ? 'border-indigo-600 text-indigo-700'
+                    : 'border-transparent text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                <Users className="w-3.5 h-3.5" /> จัดการผู้ใช้ ({allUsers.length})
+              </button>
+            </>
           )}
         </div>
 
@@ -840,6 +881,18 @@ HTTP Method: POST
                 </div>
               )}
             </div>
+          )}
+
+          {tab === 'ai' && (
+            <AiPreferencesTab
+              user={user}
+              onUserUpdated={onUserUpdated}
+              onNotice={setNotice}
+            />
+          )}
+
+          {tab === 'ai-policy' && user.role === 'admin' && (
+            <AdminAiPolicySection onNotice={setNotice} />
           )}
         </div>
       </div>

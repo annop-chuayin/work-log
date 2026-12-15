@@ -5,6 +5,7 @@ import { listWorkItems } from './workItemService.js';
 import { syncAllRepositories } from './gitSyncService.js';
 import { recordAiUsage } from './aiUsageService.js';
 import { getUserGeminiClient, listActiveUsersWithGeminiKey } from './userService.js';
+import { buildUserStylePromptBlock, getUserAiPersona, resolveUserAiModels } from './aiPolicyService.js';
 import {
   createAppNotification,
   isChannelEnabled,
@@ -25,9 +26,11 @@ function formatIsoDate(d) {
 }
 
 async function generateContentWithFallback(userId, ai, params, timeoutMs = env.geminiTimeoutMs) {
+  const userModels = await resolveUserAiModels(userId, 'primary');
+  const modelsToTry = userModels.length > 0 ? userModels : FALLBACK_MODELS;
   let lastError = null;
-  for (let i = 0; i < FALLBACK_MODELS.length; i++) {
-    const model = FALLBACK_MODELS[i];
+  for (let i = 0; i < modelsToTry.length; i++) {
+    const model = modelsToTry[i];
     const started = Date.now();
     const controller = new AbortController();
     const timer = setTimeout(() => {
@@ -162,10 +165,13 @@ export async function runWeeklyDigestForUser(
   const ai = await getUserGeminiClient(uid, aiClient);
   const prompt = buildSystemGroupedPrompt(items);
   const systemNames = extractSystemNames(items);
+  const persona = await getUserAiPersona(uid);
+  const userStyleBlock = buildUserStylePromptBlock(persona);
   const systemInstruction = buildSummarySystemInstruction({
     headerLine: `📊 สรุปความคืบหน้าประจำสัปดาห์ (${shortDate})`,
     systemNames,
     tone: 'line',
+    userStyleBlock,
   });
 
   const { response, modelUsed } = await generateContentWithFallback(uid, ai, {

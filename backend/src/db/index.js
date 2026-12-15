@@ -56,7 +56,24 @@ export async function initDatabase(connectionString = env.databaseUrl, options =
       encrypted_gemini_api_key TEXT,
       gemini_key_prefix VARCHAR(32),
       telegram_chat_id VARCHAR(64),
+      ai_primary_model VARCHAR(100),
+      ai_lite_model VARCHAR(100),
+      ai_style_preset VARCHAR(32) NOT NULL DEFAULT 'default',
+      ai_custom_instructions TEXT,
+      ai_apply_to_commit_review BOOLEAN NOT NULL DEFAULT FALSE,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS ai_primary_model VARCHAR(100);
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS ai_lite_model VARCHAR(100);
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS ai_style_preset VARCHAR(32) NOT NULL DEFAULT 'default';
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS ai_custom_instructions TEXT;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS ai_apply_to_commit_review BOOLEAN NOT NULL DEFAULT FALSE;
+
+    CREATE TABLE IF NOT EXISTS system_settings (
+      key VARCHAR(100) PRIMARY KEY,
+      value_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+      updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
 

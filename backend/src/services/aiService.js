@@ -13,6 +13,7 @@ import {
   formatThaiShortDate,
 } from './aiPrompts.js';
 import { aggregateUsageSummaries, recordAiUsage } from './aiUsageService.js';
+import { buildUserStylePromptBlock, getUserAiPersona, resolveUserAiModels } from './aiPolicyService.js';
 
 export const HIGH_PRIORITY_MODELS = ['gemini-3.6-flash', 'gemini-3.5-flash-lite'];
 export const LOW_PRIORITY_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
@@ -113,10 +114,17 @@ export async function summarizeWorkItems(userId, params, { aiClient = null } = {
       ? `${dateRange.start_date || '...'} ถึง ${dateRange.end_date || '...'}`
       : shortToday;
 
+  const [primaryModels, persona] = await Promise.all([
+    resolveUserAiModels(userId, 'primary'),
+    getUserAiPersona(userId),
+  ]);
+  const userStyleBlock = buildUserStylePromptBlock(persona);
+
   const systemInstruction = buildSummarySystemInstruction({
     headerLine: `📊 สรุปความคืบหน้าการทำงาน (${rangeText})`,
     systemNames,
     tone,
+    userStyleBlock,
   });
 
   const prompt = [
@@ -128,7 +136,7 @@ export async function summarizeWorkItems(userId, params, { aiClient = null } = {
 
   const { response, modelUsed, usage } = await generateWithModels(
     client,
-    HIGH_PRIORITY_MODELS,
+    primaryModels,
     {
       contents: prompt,
       config: { systemInstruction },
@@ -226,9 +234,15 @@ ${categoryListText}
 ${sanitizeText(message)}
 """`;
 
+  const [liteModels, primaryModels, persona] = await Promise.all([
+    resolveUserAiModels(userId, 'lite'),
+    resolveUserAiModels(userId, 'primary'),
+    getUserAiPersona(userId),
+  ]);
+
   const { response: step1Res, usage: step1Usage } = await generateWithModels(
     client,
-    LOW_PRIORITY_MODELS,
+    liteModels,
     {
       contents: step1Prompt,
       config: {
@@ -336,9 +350,11 @@ ${sanitizeText(message)}
 
   const compactItems = formatItemsForPrompt(matched, 150);
   const systemNames = extractSystemNames(matched);
+  const userStyleBlock = buildUserStylePromptBlock(persona);
   const systemInstruction = buildChatQuerySystemInstruction({
     systemNames,
     outputStyle: appliedFilters.output_style || 'default',
+    userStyleBlock,
   });
 
   const step2Prompt = [
@@ -349,7 +365,7 @@ ${sanitizeText(message)}
 
   const { response: step2Res, usage: step2Usage } = await generateWithModels(
     client,
-    HIGH_PRIORITY_MODELS,
+    primaryModels,
     {
       contents: step2Prompt,
       config: { systemInstruction },
@@ -422,4 +438,47 @@ export async function saveChatMessage(userId, { role, message, data = null, is_e
 
 export async function clearChatMessages(userId) {
   await query('DELETE FROM ai_chat_messages WHERE user_id = $1', [Number(userId)]);
+}
+
+export async function previewUserAiStyle(
+  userId,
+  { ai_primary_model = null, ai_style_preset = 'default', ai_custom_instructions = '' } = {},
+  { aiClient = null } = {}
+) {
+  const client = await getUserGeminiClient(userId, aiClient);
+  const models = await resolveUserAiModels(userId, 'primary', {
+    overrideModel: ai_primary_model || null,
+  });
+  const userStyleBlock = buildUserStylePromptBlock({
+    ai_style_preset,
+    ai_custom_instructions,
+    ai_apply_to_commit_review: false,
+  });
+
+  const systemInstruction = [
+    'คุณคือผู้ช่วยสรุปงานของ Worklog Hub ให้ตอบเป็นภาษาไทยสั้นๆ ประมาณ 3-5 บรรทัด เพื่อสาธิตสไตล์การตอบตามการตั้งค่าของผู้ใช้',
+    userStyleBlock,
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+
+  const samplePrompt = `ช่วยสรุปงานตัวอย่าง 2 รายการนี้ให้ดูหน่อย:
+1. [Backend API] แก้บั๊ก timeout ตอนดึงรายงานประจำเดือน (เสร็จแล้ว)
+2. [Mobile App] ปรับหน้าตั้งค่าบน iPhone ให้กดง่ายขึ้นและเพิ่มปุ่มทดสอบแจ้งเตือน (กำลังทดสอบ)`;
+
+  const { response, modelUsed, usage } = await generateWithModels(
+    client,
+    models,
+    {
+      contents: samplePrompt,
+      config: { systemInstruction, temperature: 0.3 },
+    },
+    { userId, feature: 'ai_style_preview', step: ai_style_preset || 'default' }
+  );
+
+  return {
+    preview_text: (response.text || '').trim(),
+    model_used: modelUsed,
+    usage,
+  };
 }

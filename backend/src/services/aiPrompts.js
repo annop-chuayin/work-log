@@ -37,6 +37,7 @@ export function buildSummarySystemInstruction({
   headerLine,
   systemNames,
   tone = 'executive',
+  userStyleBlock = '',
 }) {
   const toneGuide = TONE_INSTRUCTIONS[tone] || TONE_INSTRUCTIONS.executive;
   const isTech = tone === 'technical';
@@ -57,13 +58,16 @@ ${buildSystemRules(systemNames)}
         - [หัวข้องาน]: [${isTech ? 'อธิบายรายละเอียดเชิงเทคนิคและสถานะงานอย่างชัดเจน' : 'อธิบายว่าทำอะไรไปบ้างอย่างชัดเจน กระชับ เข้าใจง่ายใน 1 บรรทัด'}]
 
 4. ปิดท้ายด้วย:
-   ภาพรวม: [สรุปภาพรวมสั้นๆ 1-2 บรรทัด${isTech ? ' พร้อมระบุประเด็นติดปัญหาหากมี' : ''}]
+   ภาพรวม: [สรุปภาพรวมสั้นๆ 1-2 บรรทัด${isTech ? ' พร้อมระบุประเด็นติดปัญหาหากมี' : ''}]${userStyleBlock ? `
+
+${userStyleBlock}` : ''}
 `.trim();
 }
 
 export function buildChatQuerySystemInstruction({
   systemNames,
   outputStyle = 'default',
+  userStyleBlock = '',
 }) {
   const toneGuide = TONE_INSTRUCTIONS[outputStyle] || TONE_INSTRUCTIONS.default;
   const isReportTone = outputStyle === 'executive' || outputStyle === 'line';
@@ -76,6 +80,8 @@ export function buildChatQuerySystemInstruction({
 ${isReportTone ? '- หากผู้ใช้ขอสรุปเป็นรายงาน ให้ปิดท้ายด้วย "ภาพรวม: [สรุปสั้นๆ 1-2 บรรทัด]"' : ''}
 
 กฎการจัดกลุ่มระบบและความถูกต้อง:
-${buildSystemRules(systemNames)}
+${buildSystemRules(systemNames)}${userStyleBlock ? `
+
+${userStyleBlock}` : ''}
 `.trim();
 }

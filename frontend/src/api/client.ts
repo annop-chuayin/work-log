@@ -12,6 +12,10 @@ import type {
   NotificationListResponse,
   Project,
   SyncLog,
+  AiModelCatalogItem,
+  AiModelPolicy,
+  AiPolicyResponse,
+  AiUsageMeta,
   UserProfile,
   UserWebhookKey,
   WorkItem,
@@ -300,6 +304,43 @@ export const api = {
     request<AiChatResponse>('/api/ai/chat', {
       method: 'POST',
       body: JSON.stringify({ message }),
+    }),
+  getAiPolicy: () => request<AiPolicyResponse>('/api/ai/policy'),
+  updateAiPreferences: (payload: {
+    ai_primary_model?: string | null;
+    ai_lite_model?: string | null;
+    ai_style_preset?: string;
+    ai_custom_instructions?: string | null;
+    ai_apply_to_commit_review?: boolean;
+  }) =>
+    request<{ user: UserProfile }>('/api/profile/ai-preferences', {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  previewAiStyle: (payload: {
+    ai_primary_model?: string | null;
+    ai_style_preset?: string;
+    ai_custom_instructions?: string;
+  }) =>
+    request<{ preview_text: string; model_used: string; usage?: AiUsageMeta | null }>(
+      '/api/ai/style-preview',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+  getAdminAiPolicy: () =>
+    request<{ policy: AiModelPolicy; catalog: AiModelCatalogItem[] }>('/api/admin/ai-policy'),
+  updateAdminAiPolicy: (payload: {
+    allowed_models?: string[];
+    custom_models?: Array<{ id: string; label: string }>;
+    default_primary_model?: string;
+    default_lite_model?: string;
+    max_custom_instructions_length?: number;
+  }) =>
+    request<{ policy: AiModelPolicy; catalog: AiModelCatalogItem[] }>('/api/admin/ai-policy', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
     }),
   getChatHistory: (limit = 100) =>
     request<{ items: AiChatHistoryItem[] }>(`/api/ai/chat/history?limit=${limit}`),

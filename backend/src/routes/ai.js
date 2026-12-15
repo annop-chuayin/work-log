@@ -3,6 +3,7 @@ import {
   clearChatMessages,
   handleAiChat,
   listChatMessages,
+  previewUserAiStyle,
   saveChatMessage,
   summarizeWorkItems,
 } from '../services/aiService.js';
@@ -23,6 +24,12 @@ const summarizeSchema = z.object({
 
 const chatSchema = z.object({
   message: z.string().min(1).max(4000),
+});
+
+const stylePreviewSchema = z.object({
+  ai_primary_model: z.string().max(100).nullable().optional(),
+  ai_style_preset: z.string().max(32).optional().default('default'),
+  ai_custom_instructions: z.string().max(2500).optional().default(''),
 });
 
 export async function aiRoutes(fastify, opts = {}) {
@@ -84,5 +91,13 @@ export async function aiRoutes(fastify, opts = {}) {
       });
       throw err;
     }
+  });
+
+  fastify.post('/api/ai/style-preview', async (request, reply) => {
+    const parsed = stylePreviewSchema.safeParse(request.body || {});
+    if (!parsed.success) {
+      return reply.code(400).send({ error: 'Invalid style preview payload' });
+    }
+    return previewUserAiStyle(request.user.userId, parsed.data, { aiClient: opts.aiClient });
   });
 }

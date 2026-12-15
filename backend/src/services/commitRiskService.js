@@ -13,6 +13,7 @@ import { getRepositoryById } from './repoService.js';
 import { getWorkItemById } from './workItemService.js';
 import { getUserById, getUserGeminiClient } from './userService.js';
 import { getLatestUsageForRef, recordAiUsage } from './aiUsageService.js';
+import { buildUserStylePromptBlock, getUserAiPersona, resolveUserAiModels } from './aiPolicyService.js';
 
 const execFileAsync = promisify(execFile);
 const MAX_DIFF_CHARS = 75000;
@@ -334,7 +335,8 @@ const RISK_REVIEW_SCHEMA = {
 };
 
 async function generateRiskReviewWithFallback(aiClient, prompt, systemInstruction, userId, workItemId) {
-  const models = getReviewFallbackModels();
+  const userModels = await resolveUserAiModels(userId, 'primary');
+  const models = userModels.length > 0 ? userModels : getReviewFallbackModels();
   let lastErr = null;
 
   for (const model of models) {
@@ -512,6 +514,12 @@ export async function analyzeCommitRisk(userId, workItemId, { force = false, aiC
 4. พิจารณาบริบทของ Commit ก่อนหน้า 5 รายการที่แนบไปด้วย เพื่อไม่เตือนซ้ำเรื่องที่เพิ่งทำไปใน Commit ก่อนหน้า
 5. หากโค้ดเรียบร้อยดีและไม่พบความเสี่ยงสำคัญ ให้ตั้ง risk_level = "LOW" และ findings = [] ได้เลย`;
 
+    const persona = await getUserAiPersona(uid);
+    const userStyleBlock = buildUserStylePromptBlock(persona, { forCommitReview: true });
+    const finalSystemInstruction = userStyleBlock
+      ? `${systemInstruction}\n\n${userStyleBlock}`
+      : systemInstruction;
+
     const prompt = [
       `โปรเจกต์: ${workItem.project_name || 'ไม่ระบุ'} | Commit: ${extracted.meta.hash.slice(0, 8)} (${extracted.meta.date})`,
       `หัวข้อ Commit: ${extracted.meta.subject}`,
@@ -529,7 +537,7 @@ export async function analyzeCommitRisk(userId, workItemId, { force = false, aiC
     const { parsed, modelUsed } = await generateRiskReviewWithFallback(
       client,
       prompt,
-      systemInstruction,
+      finalSystemInstruction,
       uid,
       id
     );

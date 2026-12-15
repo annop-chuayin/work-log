@@ -414,8 +414,43 @@ export interface UserProfile {
   has_gemini_key: boolean;
   gemini_key_prefix: string | null;
   telegram_chat_id: string | null;
+  ai_primary_model?: string | null;
+  ai_lite_model?: string | null;
+  ai_style_preset?: string;
+  ai_custom_instructions?: string;
+  ai_apply_to_commit_review?: boolean;
   created_at: string;
   updated_at?: string;
+}
+
+export interface AiModelCatalogItem {
+  id: string;
+  label: string;
+  input_usd_per_1m: number | null;
+  output_usd_per_1m: number | null;
+  is_custom: boolean;
+  is_allowed: boolean;
+}
+
+export interface AiModelPolicy {
+  allowed_models: string[];
+  custom_models: Array<{ id: string; label: string }>;
+  default_primary_model: string;
+  default_lite_model: string;
+  max_custom_instructions_length: number;
+  updated_at?: string | null;
+}
+
+export interface AiStylePresetItem {
+  id: string;
+  label: string;
+  description: string;
+}
+
+export interface AiPolicyResponse {
+  policy: AiModelPolicy;
+  catalog: AiModelCatalogItem[];
+  presets: AiStylePresetItem[];
 }
 
 export interface UserWebhookKey {

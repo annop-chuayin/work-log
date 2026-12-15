@@ -9,10 +9,17 @@ import {
   getUserById,
   listAllUsers,
   listUserWebhookKeys,
+  updateUserAiPreferences,
   updateUserProfile,
   updateUserWebhookKey,
 } from '../services/userService.js';
 import { handleRelayNotification } from '../services/webhookService.js';
+import {
+  AI_STYLE_PRESETS,
+  buildModelCatalog,
+  getAiModelPolicy,
+  updateAiModelPolicy,
+} from '../services/aiPolicyService.js';
 
 const updateProfileSchema = z.object({
   display_name: z.string().min(1).max(120).optional(),
@@ -51,6 +58,30 @@ const adminUpdateUserSchema = z.object({
   role: z.enum(['admin', 'user']).optional(),
   is_active: z.boolean().optional(),
   password: z.string().min(6).max(128).optional(),
+});
+
+const updateAiPreferencesSchema = z.object({
+  ai_primary_model: z.string().max(100).nullable().optional(),
+  ai_lite_model: z.string().max(100).nullable().optional(),
+  ai_style_preset: z.string().max(32).optional(),
+  ai_custom_instructions: z.string().max(2500).nullable().optional(),
+  ai_apply_to_commit_review: z.boolean().optional(),
+});
+
+const adminUpdateAiPolicySchema = z.object({
+  allowed_models: z.array(z.string().min(1).max(80)).min(1).max(50).optional(),
+  custom_models: z
+    .array(
+      z.union([
+        z.string().min(3).max(80),
+        z.object({ id: z.string().min(3).max(80), label: z.string().max(80).optional() }),
+      ])
+    )
+    .max(30)
+    .optional(),
+  default_primary_model: z.string().min(1).max(80).optional(),
+  default_lite_model: z.string().min(1).max(80).optional(),
+  max_custom_instructions_length: z.coerce.number().int().min(100).max(2000).optional(),
 });
 
 export async function userRoutes(fastify) {
@@ -161,5 +192,44 @@ export async function userRoutes(fastify) {
     const deleted = await deleteUser(request.params.id, request.user.userId);
     if (!deleted) return reply.code(404).send({ error: 'User not found.' });
     return { deleted: true };
+  });
+
+  // === AI Model Policy & Per-User AI Preferences ===
+  fastify.get('/api/ai/policy', async () => {
+    const policy = await getAiModelPolicy();
+    return {
+      policy,
+      catalog: buildModelCatalog(policy),
+      presets: AI_STYLE_PRESETS.map(({ id, label, description }) => ({ id, label, description })),
+    };
+  });
+
+  fastify.patch('/api/profile/ai-preferences', async (request, reply) => {
+    const parsed = updateAiPreferencesSchema.safeParse(request.body || {});
+    if (!parsed.success) {
+      return reply.code(400).send({ error: 'ข้อมูลการตั้งค่า AI ไม่ถูกต้อง', details: parsed.error.flatten() });
+    }
+    const updated = await updateUserAiPreferences(request.user.userId, parsed.data);
+    return { user: updated };
+  });
+
+  fastify.get('/api/admin/ai-policy', { preHandler: requireAdmin }, async () => {
+    const policy = await getAiModelPolicy();
+    return {
+      policy,
+      catalog: buildModelCatalog(policy),
+    };
+  });
+
+  fastify.put('/api/admin/ai-policy', { preHandler: requireAdmin }, async (request, reply) => {
+    const parsed = adminUpdateAiPolicySchema.safeParse(request.body || {});
+    if (!parsed.success) {
+      return reply.code(400).send({ error: 'ข้อมูลนโยบายโมเดล AI ไม่ถูกต้อง', details: parsed.error.flatten() });
+    }
+    const policy = await updateAiModelPolicy(request.user.userId, parsed.data);
+    return {
+      policy,
+      catalog: buildModelCatalog(policy),
+    };
   });
 }

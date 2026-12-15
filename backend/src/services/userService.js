@@ -3,6 +3,7 @@ import { GoogleGenAI } from '@google/genai';
 import { query, queryOne, seedDefaultCategoriesForUser, withTransaction } from '../db/index.js';
 import { decryptSecret, encryptSecret } from '../utils/crypto.js';
 import { hashPassword, verifyPassword } from './authService.js';
+import { getAiModelPolicy, VALID_STYLE_PRESET_IDS } from './aiPolicyService.js';
 
 function mapPublicUser(row) {
   if (!row) return null;
@@ -15,6 +16,11 @@ function mapPublicUser(row) {
     has_gemini_key: Boolean(row.encrypted_gemini_api_key),
     gemini_key_prefix: row.gemini_key_prefix || null,
     telegram_chat_id: row.telegram_chat_id || null,
+    ai_primary_model: row.ai_primary_model || null,
+    ai_lite_model: row.ai_lite_model || null,
+    ai_style_preset: row.ai_style_preset || 'default',
+    ai_custom_instructions: row.ai_custom_instructions || '',
+    ai_apply_to_commit_review: Boolean(row.ai_apply_to_commit_review),
     created_at: row.created_at,
     updated_at: row.updated_at,
   };
@@ -51,7 +57,9 @@ export async function getPrimaryAdminUser() {
 
 export async function listAllUsers() {
   const { rows } = await query(
-    `SELECT id, username, display_name, role, is_active, encrypted_gemini_api_key, gemini_key_prefix, telegram_chat_id, created_at, updated_at
+    `SELECT id, username, display_name, role, is_active, encrypted_gemini_api_key, gemini_key_prefix, telegram_chat_id,
+            ai_primary_model, ai_lite_model, ai_style_preset, ai_custom_instructions, ai_apply_to_commit_review,
+            created_at, updated_at
      FROM users
      ORDER BY CASE WHEN role = 'admin' THEN 0 ELSE 1 END, id ASC`
   );
@@ -153,6 +161,79 @@ export async function updateUserProfile(userId, data) {
      WHERE id = $5
      RETURNING *`,
     [nextDisplay, nextTelegram, nextEncKey, nextPrefix, Number(userId)]
+  );
+  return mapPublicUser(row);
+}
+
+export async function updateUserAiPreferences(userId, data) {
+  const existing = await queryOne('SELECT * FROM users WHERE id = $1', [Number(userId)]);
+  if (!existing) return null;
+
+  const policy = await getAiModelPolicy();
+  const allowedSet = new Set(policy.allowed_models);
+
+  let nextPrimary = existing.ai_primary_model || null;
+  if (data.ai_primary_model !== undefined) {
+    const cleaned = data.ai_primary_model ? String(data.ai_primary_model).trim().toLowerCase() : null;
+    if (cleaned && !allowedSet.has(cleaned)) {
+      const err = new Error(`โมเดล "${cleaned}" ไม่ได้รับอนุญาตในนโยบายของระบบ`);
+      err.statusCode = 400;
+      throw err;
+    }
+    nextPrimary = cleaned;
+  }
+
+  let nextLite = existing.ai_lite_model || null;
+  if (data.ai_lite_model !== undefined) {
+    const cleaned = data.ai_lite_model ? String(data.ai_lite_model).trim().toLowerCase() : null;
+    if (cleaned && !allowedSet.has(cleaned)) {
+      const err = new Error(`โมเดลเบา "${cleaned}" ไม่ได้รับอนุญาตในนโยบายของระบบ`);
+      err.statusCode = 400;
+      throw err;
+    }
+    nextLite = cleaned;
+  }
+
+  let nextPreset = existing.ai_style_preset || 'default';
+  if (data.ai_style_preset !== undefined) {
+    const cleaned = String(data.ai_style_preset || 'default').trim().toLowerCase();
+    if (!VALID_STYLE_PRESET_IDS.has(cleaned)) {
+      const err = new Error('ไม่พบสไตล์การตอบที่เลือก');
+      err.statusCode = 400;
+      throw err;
+    }
+    nextPreset = cleaned;
+  }
+
+  let nextInstructions = existing.ai_custom_instructions || '';
+  if (data.ai_custom_instructions !== undefined) {
+    const cleaned = String(data.ai_custom_instructions || '').trim();
+    if (cleaned.length > policy.max_custom_instructions_length) {
+      const err = new Error(
+        `คำสั่งเพิ่มเติมยาวเกินกำหนด (สูงสุด ${policy.max_custom_instructions_length} ตัวอักษร)`
+      );
+      err.statusCode = 400;
+      throw err;
+    }
+    nextInstructions = cleaned || null;
+  }
+
+  const nextApplyCommit =
+    data.ai_apply_to_commit_review !== undefined
+      ? Boolean(data.ai_apply_to_commit_review)
+      : Boolean(existing.ai_apply_to_commit_review);
+
+  const row = await queryOne(
+    `UPDATE users
+     SET ai_primary_model = $1,
+         ai_lite_model = $2,
+         ai_style_preset = $3,
+         ai_custom_instructions = $4,
+         ai_apply_to_commit_review = $5,
+         updated_at = NOW()
+     WHERE id = $6
+     RETURNING *`,
+    [nextPrimary, nextLite, nextPreset, nextInstructions, nextApplyCommit, Number(userId)]
   );
   return mapPublicUser(row);
 }
