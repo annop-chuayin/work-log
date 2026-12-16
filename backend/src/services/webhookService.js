@@ -1,5 +1,6 @@
 import { sanitizeText } from '../utils/sanitize.js';
 import { LOW_PRIORITY_MODELS, generateWithModels } from './aiService.js';
+import { enrichGrafanaAlertWithLoki } from './grafanaLokiEnrichmentService.js';
 import { authenticateUserWebhookKey, getUserGeminiApiKey } from './userService.js';
 import { GoogleGenAI } from '@google/genai';
 import {
@@ -130,9 +131,23 @@ function formatGrafanaPayload(payload = {}) {
   return { status, title: String(title).trim(), rawText };
 }
 
-export async function handleGrafanaWebhook(userId, payload, { aiClient = null } = {}) {
+export async function handleGrafanaWebhook(
+  userId,
+  payload,
+  { aiClient = null, lokiOptions = {} } = {}
+) {
   const { status, title, rawText } = formatGrafanaPayload(payload);
   const isResolved = status === 'RESOLVED';
+
+  const lokiEnrichment = await enrichGrafanaAlertWithLoki(payload, lokiOptions);
+  if (lokiEnrichment.matched && !lokiEnrichment.ok) {
+    console.warn(`[Grafana Loki] ดึง Error Log ไม่สำเร็จ (fallback ใช้ข้อมูล Grafana เดิม): ${lokiEnrichment.error}`);
+  }
+
+  const hasLokiLogs = Boolean(lokiEnrichment.matched && lokiEnrichment.ok && lokiEnrichment.summaryText);
+  const lokiLogsBlock = hasLokiLogs
+    ? `[Error Logs จริงจาก Loki (${lokiEnrichment.shownCount} รูปแบบ จาก ${lokiEnrichment.totalRawLines} บรรทัด)]\n${lokiEnrichment.summaryText.slice(0, 3500)}`
+    : '';
 
   let aiAnalysis = '';
   try {
@@ -143,21 +158,27 @@ export async function handleGrafanaWebhook(userId, payload, { aiClient = null } 
     }
 
     if (client) {
-      const prompt = [
+      const promptParts = [
         `สถานะ Alert: ${status}`,
         `หัวข้อ: ${title}`,
-        `รายละเอียดจาก Grafana / Error Log:`,
+        `รายละเอียดจาก Grafana:`,
         rawText,
-      ].join('\n\n');
+      ];
+      if (hasLokiLogs) {
+        promptParts.push(lokiLogsBlock);
+      } else if (lokiEnrichment.matched && !lokiEnrichment.ok) {
+        promptParts.push(`หมายเหตุ: ไม่สามารถดึง Error Log เพิ่มเติมจาก Loki ได้ (${lokiEnrichment.error})`);
+      }
 
       const { response: res } = await generateWithModels(
         client,
         LOW_PRIORITY_MODELS,
         {
-          contents: prompt,
+          contents: promptParts.join('\n\n'),
           config: {
             systemInstruction: `
 คุณคือวิศวกร SRE / DevOps ผู้เชี่ยวชาญ ช่วยวิเคราะห์การแจ้งเตือน Error จาก Grafana เพื่อส่งให้ผู้ดูแลระบบอ่านบนมือถืออย่างรวดเร็ว
+หากมี [Error Logs จริงจาก Loki] ให้ใช้ข้อมูล Log จริงนั้นเป็นหลักในการระบุสาเหตุที่แท้จริง (ห้ามเดาเกินจริง)
 ให้ตอบเป็นภาษาไทยที่กระชับ ชัดเจน ตามโครงสร้างนี้เท่านั้น:
 - ระดับความเสี่ยง: [สูง / ปานกลาง / ต่ำ] (อธิบายสั้นๆ 1 ประโยค)
 - สาเหตุที่เป็นไปได้:
@@ -179,15 +200,23 @@ export async function handleGrafanaWebhook(userId, payload, { aiClient = null } 
 
   const prefix = isResolved ? '✅ [RESOLVED]' : '🚨 [ALERT]';
   const notifTitle = `${prefix} ${title}`.slice(0, 150);
-  const fullContent = aiAnalysis
-    ? `${aiAnalysis}\n\n---\nรายละเอียดต้นฉบับจาก Grafana:\n${rawText}`
-    : `รายละเอียดจาก Grafana:\n${rawText}`;
+
+  const contentSections = [];
+  if (aiAnalysis) contentSections.push(aiAnalysis);
+  if (hasLokiLogs) {
+    contentSections.push(lokiLogsBlock);
+  } else if (lokiEnrichment.matched && !lokiEnrichment.ok) {
+    contentSections.push(`[หมายเหตุ Loki] ไม่สามารถดึง Error Log เพิ่มเติมได้ (${lokiEnrichment.error})`);
+  }
+  contentSections.push(`รายละเอียดต้นฉบับจาก Grafana:\n${rawText}`);
+
+  const fullContent = contentSections.join('\n\n---\n');
 
   const notif = await createAppNotification(userId, {
     type: 'grafana_alert',
     title: notifTitle,
     full_content: fullContent,
-    body_preview: aiAnalysis || rawText,
+    body_preview: aiAnalysis || lokiLogsBlock || rawText,
     ref_type: 'grafana',
   });
 
@@ -204,5 +233,11 @@ export async function handleGrafanaWebhook(userId, payload, { aiClient = null } 
       })
     : { skipped: true, sent_count: 0, failed_count: 0 };
 
-  return { ok: true, analyzed_by_ai: Boolean(aiAnalysis), notification: notif, push };
+  return {
+    ok: true,
+    analyzed_by_ai: Boolean(aiAnalysis),
+    loki_enriched: hasLokiLogs,
+    notification: notif,
+    push,
+  };
 }

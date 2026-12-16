@@ -43,7 +43,7 @@ const AI_SYSTEM_INSTRUCTION = `คุณคือ Senior Linux SRE & Security Au
    • สุขภาพระบบและ Pipeline: สรุป Error ระดับ err ขึ้นไป, OOM/Disk/Service crash และสถานะ kauditd suppressed (ถ้ามี)
    • ข้อเสนอแนะเชิงรุก: แนะนำสิ่งที่ควรตรวจสอบหรือปรับปรุงตามมาตรฐาน (เช่น เปลี่ยนจาก password auth เป็น SSH key หากพบ Accepted password)`;
 
-function isNoiseLine(line) {
+export function isNoiseLine(line) {
   const trimmed = String(line || '').trim();
   if (!trimmed) return true;
   return NOISE_PATTERNS.some((re) => re.test(trimmed));
