@@ -14,6 +14,12 @@ import {
   updateUserWebhookKey,
 } from '../services/userService.js';
 import { handleRelayNotification } from '../services/webhookService.js';
+import { env } from '../config/env.js';
+import {
+  listUserSessions,
+  revokeAllUserSessions,
+  revokeUserSession,
+} from '../services/authService.js';
 import {
   AI_STYLE_PRESETS,
   buildModelCatalog,
@@ -108,8 +114,31 @@ export async function userRoutes(fastify) {
     return changeUserPassword(
       request.user.userId,
       parsed.data.current_password,
-      parsed.data.new_password
+      parsed.data.new_password,
+      { currentSessionId: request.user.sessionId || null }
     );
+  });
+
+  // === Active Device Sessions (Sliding Idle Timeout) ===
+  fastify.get('/api/profile/sessions', async (request) => {
+    const items = await listUserSessions(request.user.userId, request.user.sessionId || null);
+    return {
+      items,
+      idle_ttl_hours: Math.max(1, Number(env.sessionTtlHours) || 168),
+    };
+  });
+
+  fastify.delete('/api/profile/sessions/:id', async (request, reply) => {
+    const ok = await revokeUserSession(request.user.userId, request.params.id);
+    if (!ok) return reply.code(404).send({ error: 'Session not found.' });
+    return { revoked: true };
+  });
+
+  fastify.post('/api/profile/sessions/revoke-others', async (request) => {
+    const revokedCount = await revokeAllUserSessions(request.user.userId, {
+      exceptSessionId: request.user.sessionId || null,
+    });
+    return { revoked_count: revokedCount };
   });
 
   // === Per-user Webhook Keys ===

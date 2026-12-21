@@ -462,3 +462,18 @@ export interface UserWebhookKey {
   last_used_at: string | null;
   created_at: string;
 }
+
+export interface UserSessionItem {
+  id: string;
+  device_label: string;
+  ip_address: string | null;
+  created_at: string;
+  last_seen_at: string;
+  expires_at: string;
+  is_current: boolean;
+}
+
+export interface UserSessionsResponse {
+  items: UserSessionItem[];
+  idle_ttl_hours: number;
+}

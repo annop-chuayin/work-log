@@ -5,7 +5,10 @@ import {
   KeyRound,
   Loader2,
   Lock,
+  LogOut,
+  Monitor,
   Plus,
+  Smartphone,
   Power,
   Shield,
   Trash2,
@@ -22,7 +25,7 @@ import {
   X,
 } from 'lucide-react';
 import { api } from '../api/client';
-import type { UserProfile, UserWebhookKey } from '../types';
+import type { UserProfile, UserSessionItem, UserWebhookKey } from '../types';
 import { AiPreferencesTab } from './AiPreferencesTab';
 import { AdminAiPolicySection } from './AdminAiPolicySection';
 
@@ -55,6 +58,13 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
   const [newPassword, setNewPassword] = useState('');
   const [changingPass, setChangingPass] = useState(false);
 
+  // Active Device Sessions
+  const [sessions, setSessions] = useState<UserSessionItem[]>([]);
+  const [idleTtlHours, setIdleTtlHours] = useState<number>(168);
+  const [loadingSessions, setLoadingSessions] = useState(false);
+  const [revokingSessionId, setRevokingSessionId] = useState<string | null>(null);
+  const [revokingOthers, setRevokingOthers] = useState(false);
+
   // Webhook Keys
   const [webhookKeys, setWebhookKeys] = useState<UserWebhookKey[]>([]);
   const [loadingWebhooks, setLoadingWebhooks] = useState(false);
@@ -76,6 +86,17 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
   const [creatingUser, setCreatingUser] = useState(false);
 
   const origin = typeof window !== 'undefined' ? window.location.origin : 'https://your-domain';
+
+  const loadSessions = useCallback(async () => {
+    setLoadingSessions(true);
+    try {
+      const res = await api.listSessions();
+      setSessions(res.items || []);
+      if (res.idle_ttl_hours) setIdleTtlHours(res.idle_ttl_hours);
+    } finally {
+      setLoadingSessions(false);
+    }
+  }, []);
 
   const loadWebhooks = useCallback(async () => {
     setLoadingWebhooks(true);
@@ -105,11 +126,12 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
     setTelegramChatId(user.telegram_chat_id || '');
     setGeminiKey('');
     setNewRawWhKey(null);
+    loadSessions().catch(() => {});
     loadWebhooks().catch(() => {});
     if (user.role === 'admin') {
       loadUsers().catch(() => {});
     }
-  }, [open, user, loadWebhooks, loadUsers]);
+  }, [open, user, loadSessions, loadWebhooks, loadUsers]);
 
   if (!open) return null;
 
@@ -148,13 +170,64 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
       await api.changePassword(currentPassword, newPassword);
       setCurrentPassword('');
       setNewPassword('');
-      setNotice({ ok: true, text: 'เปลี่ยนรหัสผ่านเรียบร้อยแล้ว' });
+      setNotice({ ok: true, text: 'เปลี่ยนรหัสผ่านเรียบร้อยแล้ว และออกจากระบบในอุปกรณ์อื่นทั้งหมดแล้ว' });
+      loadSessions().catch(() => {});
     } catch (err) {
       setNotice({ ok: false, text: err instanceof Error ? err.message : 'เปลี่ยนรหัสผ่านไม่สำเร็จ' });
     } finally {
       setChangingPass(false);
     }
   };
+
+  const handleRevokeSession = async (session: UserSessionItem) => {
+    if (!window.confirm(`ต้องการบังคับออกจากระบบบน "${session.device_label}" ใช่หรือไม่?`)) return;
+    setRevokingSessionId(session.id);
+    setNotice(null);
+    try {
+      await api.revokeSession(session.id);
+      setSessions((prev) => prev.filter((s) => s.id !== session.id));
+      setNotice({ ok: true, text: `ออกจากระบบบน "${session.device_label}" เรียบร้อยแล้ว` });
+    } catch (err) {
+      setNotice({ ok: false, text: err instanceof Error ? err.message : 'ไม่สามารถยกเลิกเซสชันได้' });
+    } finally {
+      setRevokingSessionId(null);
+    }
+  };
+
+  const handleRevokeOtherSessions = async () => {
+    if (!window.confirm('ต้องการออกจากระบบในอุปกรณ์อื่นทั้งหมด (คงไว้เฉพาะเครื่องนี้) ใช่หรือไม่?')) return;
+    setRevokingOthers(true);
+    setNotice(null);
+    try {
+      const res = await api.revokeOtherSessions();
+      await loadSessions();
+      setNotice({
+        ok: true,
+        text: res.revoked_count > 0
+          ? `ออกจากระบบในอุปกรณ์อื่น ${res.revoked_count} เครื่องเรียบร้อยแล้ว`
+          : 'ไม่มีอุปกรณ์อื่นที่ล็อกอินอยู่',
+      });
+    } catch (err) {
+      setNotice({ ok: false, text: err instanceof Error ? err.message : 'ไม่สามารถออกจากระบบเครื่องอื่นได้' });
+    } finally {
+      setRevokingOthers(false);
+    }
+  };
+
+  const formatSessionTime = (iso: string) => {
+    try {
+      return new Date(iso).toLocaleString('th-TH', {
+        day: 'numeric',
+        month: 'short',
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+    } catch {
+      return iso;
+    }
+  };
+
+  const isMobileSession = (label: string) => /iphone|ipad|android/i.test(label);
 
   const handleCreateWebhookKey = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -426,6 +499,115 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
                   </button>
                 </div>
               </form>
+
+              <div className="pt-4 border-t border-slate-200 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-xs font-semibold text-slate-800 flex items-center gap-1.5">
+                      <Smartphone className="w-3.5 h-3.5 text-slate-500" /> อุปกรณ์ที่ล็อกอินอยู่
+                    </h3>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      ต่ออายุอัตโนมัติทุกครั้งที่ใช้งาน — จะหลุดเฉพาะเครื่องที่ไม่ได้เข้าใช้งานเกิน{' '}
+                      {idleTtlHours >= 24
+                        ? `${Math.round(idleTtlHours / 24)} วัน`
+                        : `${idleTtlHours} ชั่วโมง`}
+                    </p>
+                  </div>
+                  {sessions.filter((s) => !s.is_current).length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleRevokeOtherSessions}
+                      disabled={revokingOthers}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 disabled:opacity-50 text-rose-700 text-xs font-medium"
+                    >
+                      {revokingOthers ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <LogOut className="w-3.5 h-3.5" />
+                      )}
+                      ออกทุกเครื่องอื่น
+                    </button>
+                  )}
+                </div>
+
+                {loadingSessions ? (
+                  <div className="flex items-center gap-2 text-xs text-slate-500 py-2">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" /> กำลังโหลดรายการอุปกรณ์...
+                  </div>
+                ) : sessions.length === 0 ? (
+                  <p className="text-xs text-slate-500 py-2">
+                    ยังไม่พบรายการอุปกรณ์ที่บันทึกไว้ (ระบบจะบันทึกอัตโนมัติเมื่อล็อกอินครั้งถัดไป)
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {sessions.map((s) => {
+                      const mobile = isMobileSession(s.device_label);
+                      return (
+                        <div
+                          key={s.id}
+                          className={`flex items-start justify-between gap-3 rounded-xl border px-3 py-2.5 ${
+                            s.is_current
+                              ? 'border-emerald-200 bg-emerald-50/50'
+                              : 'border-slate-200 bg-white'
+                          }`}
+                        >
+                          <div className="flex items-start gap-2.5 min-w-0">
+                            <div
+                              className={`mt-0.5 p-1.5 rounded-lg shrink-0 ${
+                                s.is_current
+                                  ? 'bg-emerald-100 text-emerald-700'
+                                  : 'bg-slate-100 text-slate-600'
+                              }`}
+                            >
+                              {mobile ? (
+                                <Smartphone className="w-4 h-4" />
+                              ) : (
+                                <Monitor className="w-4 h-4" />
+                              )}
+                            </div>
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="text-xs font-semibold text-slate-800 truncate">
+                                  {s.device_label}
+                                </span>
+                                {s.is_current && (
+                                  <span className="px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-700 text-[10px] font-semibold">
+                                    เครื่องนี้
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[11px] text-slate-500 mt-0.5 space-y-0.5">
+                                <div>
+                                  ใช้งานล่าสุด: {formatSessionTime(s.last_seen_at)}
+                                  {s.ip_address ? ` · IP ${s.ip_address}` : ''}
+                                </div>
+                                <div>
+                                  หมดอายุหากไม่ใช้งาน: {formatSessionTime(s.expires_at)}
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                          {!s.is_current && (
+                            <button
+                              type="button"
+                              onClick={() => handleRevokeSession(s)}
+                              disabled={revokingSessionId === s.id}
+                              className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50 text-slate-600 text-xs font-medium"
+                            >
+                              {revokingSessionId === s.id ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <LogOut className="w-3.5 h-3.5" />
+                              )}
+                              เตะออก
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
             </div>
           )}
 

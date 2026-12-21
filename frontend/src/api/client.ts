@@ -17,6 +17,7 @@ import type {
   AiPolicyResponse,
   AiUsageMeta,
   UserProfile,
+  UserSessionsResponse,
   UserWebhookKey,
   WorkItem,
   WorkItemFilters,
@@ -80,6 +81,15 @@ export const api = {
     request<{ ok: boolean }>('/api/profile/change-password', {
       method: 'POST',
       body: JSON.stringify({ current_password, new_password }),
+    }),
+  listSessions: () => request<UserSessionsResponse>('/api/profile/sessions'),
+  revokeSession: (id: string) =>
+    request<{ revoked: boolean }>(`/api/profile/sessions/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  revokeOtherSessions: () =>
+    request<{ revoked_count: number }>('/api/profile/sessions/revoke-others', {
+      method: 'POST',
     }),
   listWebhookKeys: () => request<{ items: UserWebhookKey[] }>('/api/profile/webhook-keys'),
   createWebhookKey: (name: string) =>

@@ -5,7 +5,7 @@ import cookie from '@fastify/cookie';
 import fastifyStatic from '@fastify/static';
 import { env } from './config/env.js';
 import { initDatabase } from './db/index.js';
-import { extractTokenFromRequest, verifySessionToken } from './services/authService.js';
+import { extractTokenFromRequest, validateAndSlideSession } from './services/authService.js';
 import { getUserById } from './services/userService.js';
 import { authRoutes } from './routes/auth.js';
 import { userRoutes } from './routes/users.js';
@@ -55,7 +55,7 @@ export async function buildApp(options = {}) {
     if (urlPath.startsWith('/api/ai-proxy/')) return;
 
     const token = extractTokenFromRequest(request);
-    const session = verifySessionToken(token);
+    const session = await validateAndSlideSession(token, reply);
     if (!session) {
       return reply.code(401).send({ error: 'Authentication required.' });
     }
@@ -67,6 +67,7 @@ export async function buildApp(options = {}) {
       userId: user.id,
       username: user.username,
       role: user.role,
+      sessionId: session.sessionId || null,
     };
   });
 

@@ -77,6 +77,21 @@ export async function initDatabase(connectionString = env.databaseUrl, options =
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
 
+    CREATE TABLE IF NOT EXISTS user_sessions (
+      id UUID PRIMARY KEY,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      device_label VARCHAR(120) NOT NULL DEFAULT 'Web Browser',
+      user_agent TEXT,
+      ip_address VARCHAR(100),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      last_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      expires_at TIMESTAMPTZ NOT NULL,
+      revoked_at TIMESTAMPTZ
+    );
+    CREATE INDEX IF NOT EXISTS idx_user_sessions_user_active
+      ON user_sessions(user_id, expires_at DESC)
+      WHERE revoked_at IS NULL;
+
     CREATE TABLE IF NOT EXISTS user_webhook_keys (
       id SERIAL PRIMARY KEY,
       user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,

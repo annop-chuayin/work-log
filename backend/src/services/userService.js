@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { GoogleGenAI } from '@google/genai';
 import { query, queryOne, seedDefaultCategoriesForUser, withTransaction } from '../db/index.js';
 import { decryptSecret, encryptSecret } from '../utils/crypto.js';
-import { hashPassword, verifyPassword } from './authService.js';
+import { hashPassword, revokeAllUserSessions, verifyPassword } from './authService.js';
 import { getAiModelPolicy, VALID_STYLE_PRESET_IDS } from './aiPolicyService.js';
 
 function mapPublicUser(row) {
@@ -114,6 +114,9 @@ export async function adminUpdateUser(id, data) {
      RETURNING *`,
     [nextDisplay, nextRole, nextActive, nextHash, Number(id)]
   );
+  if (!nextActive || Boolean(data.password)) {
+    await revokeAllUserSessions(Number(id)).catch(() => {});
+  }
   return mapPublicUser(row);
 }
 
@@ -238,7 +241,7 @@ export async function updateUserAiPreferences(userId, data) {
   return mapPublicUser(row);
 }
 
-export async function changeUserPassword(userId, currentPassword, newPassword) {
+export async function changeUserPassword(userId, currentPassword, newPassword, { currentSessionId = null } = {}) {
   const existing = await queryOne('SELECT * FROM users WHERE id = $1', [Number(userId)]);
   if (!existing) {
     const err = new Error('User not found.');
@@ -255,6 +258,7 @@ export async function changeUserPassword(userId, currentPassword, newPassword) {
     nextHash,
     Number(userId),
   ]);
+  await revokeAllUserSessions(Number(userId), { exceptSessionId: currentSessionId }).catch(() => {});
   return { ok: true };
 }
 
