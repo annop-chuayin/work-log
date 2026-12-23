@@ -72,8 +72,35 @@ function getTodayIso() {
   return `${y}-${m}-${d}`;
 }
 
+function getItemChronoTimeKey(item) {
+  if (item.work_time && /^\d{2}:\d{2}/.test(String(item.work_time))) {
+    return String(item.work_time).slice(0, 8);
+  }
+  if (item.created_at) {
+    try {
+      return new Date(item.created_at).toLocaleTimeString('en-GB', {
+        timeZone: 'Asia/Bangkok',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: false,
+      });
+    } catch {
+      return '23:59:59';
+    }
+  }
+  return '23:59:59';
+}
+
 function formatItemsForPrompt(items, maxItems = 150) {
-  return items.slice(0, maxItems).map((item) => ({
+  const ordered = items.slice(0, maxItems).sort((a, b) => {
+    const dateCmp = String(a.work_date || '').localeCompare(String(b.work_date || ''));
+    if (dateCmp !== 0) return dateCmp;
+    const timeCmp = getItemChronoTimeKey(a).localeCompare(getItemChronoTimeKey(b));
+    if (timeCmp !== 0) return timeCmp;
+    return (Number(a.id) || 0) - (Number(b.id) || 0);
+  });
+  return ordered.map((item) => ({
     work_date: item.work_date,
     project: item.project_name || 'General',
     category: item.category_name,

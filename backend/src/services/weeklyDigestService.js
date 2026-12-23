@@ -79,9 +79,40 @@ async function generateContentWithFallback(userId, ai, params, timeoutMs = env.g
   );
 }
 
+function getChronoTimeKey(item) {
+  if (item.work_time && /^\d{2}:\d{2}/.test(String(item.work_time))) {
+    return String(item.work_time).slice(0, 8);
+  }
+  if (item.created_at) {
+    try {
+      return new Date(item.created_at).toLocaleTimeString('en-GB', {
+        timeZone: 'Asia/Bangkok',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: false,
+      });
+    } catch {
+      return '23:59:59';
+    }
+  }
+  return '23:59:59';
+}
+
+function sortItemsChronologically(items) {
+  return [...items].sort((a, b) => {
+    const dateCmp = String(a.work_date || '').localeCompare(String(b.work_date || ''));
+    if (dateCmp !== 0) return dateCmp;
+    const timeCmp = getChronoTimeKey(a).localeCompare(getChronoTimeKey(b));
+    if (timeCmp !== 0) return timeCmp;
+    return (Number(a.id) || 0) - (Number(b.id) || 0);
+  });
+}
+
 function buildSystemGroupedPrompt(items) {
+  const ordered = sortItemsChronologically(items);
   const grouped = new Map();
-  for (const item of items) {
+  for (const item of ordered) {
     const systemName = item.project_name || 'งานทั่วไป';
     if (!grouped.has(systemName)) grouped.set(systemName, []);
     const timePart = item.work_time ? ` ${item.work_time}` : '';

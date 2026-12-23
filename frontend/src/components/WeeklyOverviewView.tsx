@@ -124,6 +124,93 @@ function formatLeaveBadgeText(lv: UserLeaveItem): string {
   return `${meta.label} · ${formatLeaveScopeText(lv)}`;
 }
 
+function getWorkItemTimeKey(item: CalendarWorkItem): string {
+  if (item.work_time && /^\d{2}:\d{2}/.test(item.work_time)) {
+    return item.work_time.slice(0, 5);
+  }
+  if (item.created_at) {
+    try {
+      return new Date(item.created_at).toLocaleTimeString('en-GB', {
+        timeZone: 'Asia/Bangkok',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      });
+    } catch {
+      return '23:59';
+    }
+  }
+  return '23:59';
+}
+
+function getLeaveTimeKey(lv: UserLeaveItem): string {
+  if (lv.scope === 'full_day') return '00:00';
+  if (lv.start_time && /^\d{2}:\d{2}/.test(lv.start_time)) {
+    return lv.start_time.slice(0, 5);
+  }
+  return lv.scope === 'afternoon' ? '13:00' : '08:00';
+}
+
+function isAfternoonOrLateLeave(lv: UserLeaveItem): boolean {
+  if (lv.scope === 'full_day' || lv.scope === 'morning') return false;
+  if (lv.scope === 'afternoon') return true;
+  return getLeaveTimeKey(lv) >= '12:00';
+}
+
+type DayTimelineBlock =
+  | { kind: 'leaves'; leaves: UserLeaveItem[] }
+  | { kind: 'work'; item: CalendarWorkItem };
+
+function buildChronologicalDayBlocks(
+  items: CalendarWorkItem[],
+  leaves: UserLeaveItem[]
+): DayTimelineBlock[] {
+  const entries: Array<
+    | { kind: 'leave'; timeKey: string; order: number; leave: UserLeaveItem }
+    | { kind: 'work'; timeKey: string; order: number; item: CalendarWorkItem }
+  > = [];
+
+  items.forEach((item, idx) => {
+    entries.push({
+      kind: 'work',
+      timeKey: getWorkItemTimeKey(item),
+      order: idx,
+      item,
+    });
+  });
+
+  leaves.forEach((leave, idx) => {
+    entries.push({
+      kind: 'leave',
+      timeKey: getLeaveTimeKey(leave),
+      order: idx,
+      leave,
+    });
+  });
+
+  entries.sort((a, b) => {
+    const tCmp = a.timeKey.localeCompare(b.timeKey);
+    if (tCmp !== 0) return tCmp;
+    if (a.kind !== b.kind) return a.kind === 'leave' ? -1 : 1;
+    return a.order - b.order;
+  });
+
+  const blocks: DayTimelineBlock[] = [];
+  for (const entry of entries) {
+    if (entry.kind === 'leave') {
+      const prev = blocks[blocks.length - 1];
+      if (prev && prev.kind === 'leaves') {
+        prev.leaves.push(entry.leave);
+      } else {
+        blocks.push({ kind: 'leaves', leaves: [entry.leave] });
+      }
+    } else {
+      blocks.push({ kind: 'work', item: entry.item });
+    }
+  }
+  return blocks;
+}
+
 function parseIso(iso: string): Date {
   const [y, m, d] = iso.split('-').map(Number);
   return new Date(y, (m || 1) - 1, d || 1, 12, 0, 0);
@@ -191,9 +278,15 @@ function prioritizeCompactItems(items: CalendarWorkItem[]): {
   const sorted = [...items].sort((a, b) => {
     if (a.is_pinned !== b.is_pinned) return a.is_pinned ? -1 : 1;
     if (a.source_type !== b.source_type) return a.source_type === 'manual' ? -1 : 1;
+    const tCmp = getWorkItemTimeKey(a).localeCompare(getWorkItemTimeKey(b));
+    if (tCmp !== 0) return tCmp;
     return a.id - b.id;
   });
-  const shown = sorted.slice(0, COMPACT_DAY_LIMIT);
+  const shown = sorted.slice(0, COMPACT_DAY_LIMIT).sort((a, b) => {
+    const tCmp = getWorkItemTimeKey(a).localeCompare(getWorkItemTimeKey(b));
+    if (tCmp !== 0) return tCmp;
+    return a.id - b.id;
+  });
   const hidden = sorted.slice(COMPACT_DAY_LIMIT);
   const collapsedProjects = Array.from(
     new Set(hidden.map((it) => it.project_name || 'ไม่ระบุโปรเจกต์'))
@@ -232,11 +325,16 @@ function formatPolishedReportAsText(
     if (!hasBullets && dayLeaves.length === 0) continue;
     const dt = parseIso(d.date);
     lines.push(`🗓 ${THAI_DAYS_FULL[dt.getDay()]} ${formatThaiShortDate(d.date)}`);
-    for (const lv of dayLeaves) {
+    const topLeaves = dayLeaves.filter((lv) => !isAfternoonOrLateLeave(lv));
+    const bottomLeaves = dayLeaves.filter((lv) => isAfternoonOrLateLeave(lv));
+    for (const lv of topLeaves) {
       lines.push(`• [วันลา] ${formatLeaveBadgeText(lv)}`);
     }
     for (const b of d.bullets || []) {
       lines.push(`• [${b.project_name || 'งานทั่วไป'}] ${b.text}`);
+    }
+    for (const lv of bottomLeaves) {
+      lines.push(`• [วันลา] ${formatLeaveBadgeText(lv)}`);
     }
     lines.push('');
   }
@@ -1151,6 +1249,8 @@ export const WeeklyOverviewView: React.FC<WeeklyOverviewViewProps> = ({
                   const hasAnyWork = pDay.bullets.length > 0 || spanLabels.length > 0;
                   const dayLeaves = showLeaves ? leavesByDate.get(pDay.date) || [] : [];
                   const hasLeaves = dayLeaves.length > 0;
+                  const topLeaves = dayLeaves.filter((lv) => !isAfternoonOrLateLeave(lv));
+                  const bottomLeaves = dayLeaves.filter((lv) => isAfternoonOrLateLeave(lv));
 
                   return (
                     <div
@@ -1204,13 +1304,13 @@ export const WeeklyOverviewView: React.FC<WeeklyOverviewViewProps> = ({
                         </div>
 
                         <div className="flex-1 p-3 sm:p-3.5 space-y-2">
-                          {hasLeaves && (
+                          {topLeaves.length > 0 && (
                             <div className="flex flex-wrap items-center gap-1.5">
-                              {dayLeaves.map((lv) => {
+                              {topLeaves.map((lv) => {
                                 const meta = LEAVE_TYPE_META[lv.leave_type] || LEAVE_TYPE_META.other;
                                 return (
                                   <span
-                                    key={`pleave-${pDay.date}-${lv.id}`}
+                                    key={`pleave-top-${pDay.date}-${lv.id}`}
                                     className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs font-semibold ${meta.badgeClass}`}
                                   >
                                     <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${meta.dotClass}`} />
@@ -1289,6 +1389,22 @@ export const WeeklyOverviewView: React.FC<WeeklyOverviewViewProps> = ({
                               )}
                             </>
                           ) : null}
+                          {bottomLeaves.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {bottomLeaves.map((lv) => {
+                                const meta = LEAVE_TYPE_META[lv.leave_type] || LEAVE_TYPE_META.other;
+                                return (
+                                  <span
+                                    key={`pleave-btm-${pDay.date}-${lv.id}`}
+                                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs font-semibold ${meta.badgeClass}`}
+                                  >
+                                    <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${meta.dotClass}`} />
+                                    <span>{formatLeaveBadgeText(lv)}</span>
+                                  </span>
+                                );
+                              })}
+                            </div>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -1324,6 +1440,7 @@ export const WeeklyOverviewView: React.FC<WeeklyOverviewViewProps> = ({
                 const hasAnyWork = displayItems.length > 0 || day.spanVisible.length > 0;
                 const dayLeaves = showLeaves ? day.leaves : [];
                 const hasLeaves = dayLeaves.length > 0;
+                const timelineBlocks = buildChronologicalDayBlocks(displayItems, dayLeaves);
 
                 return (
                   <div
@@ -1379,29 +1496,38 @@ export const WeeklyOverviewView: React.FC<WeeklyOverviewViewProps> = ({
 
                       {/* Right Work Items */}
                       <div className="flex-1 p-3 sm:p-3.5 space-y-2">
-                        {hasLeaves && (
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            {dayLeaves.map((lv) => {
-                              const meta = LEAVE_TYPE_META[lv.leave_type] || LEAVE_TYPE_META.other;
-                              return (
-                                <span
-                                  key={`rleave-${day.date}-${lv.id}`}
-                                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs font-semibold ${meta.badgeClass}`}
-                                >
-                                  <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${meta.dotClass}`} />
-                                  <span>{formatLeaveBadgeText(lv)}</span>
-                                </span>
-                              );
-                            })}
-                          </div>
-                        )}
                         {!hasAnyWork && !hasLeaves ? (
                           <p className="text-xs text-slate-400 py-1">
                             — ไม่มีรายการบันทึกงานในวันนี้ —
                           </p>
-                        ) : hasAnyWork ? (
+                        ) : (
                           <>
-                            {displayItems.map((item) => {
+                            {timelineBlocks.map((block, bIdx) => {
+                              if (block.kind === 'leaves') {
+                                return (
+                                  <div
+                                    key={`rleave-blk-${day.date}-${bIdx}`}
+                                    className="flex flex-wrap items-center gap-1.5"
+                                  >
+                                    {block.leaves.map((lv) => {
+                                      const meta =
+                                        LEAVE_TYPE_META[lv.leave_type] || LEAVE_TYPE_META.other;
+                                      return (
+                                        <span
+                                          key={`rleave-${day.date}-${lv.id}`}
+                                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs font-semibold ${meta.badgeClass}`}
+                                        >
+                                          <span
+                                            className={`w-1.5 h-1.5 rounded-full shrink-0 ${meta.dotClass}`}
+                                          />
+                                          <span>{formatLeaveBadgeText(lv)}</span>
+                                        </span>
+                                      );
+                                    })}
+                                  </div>
+                                );
+                              }
+                              const item = block.item;
                               const isHidden = hiddenIds.has(item.id);
                               return (
                                 <div
@@ -1507,7 +1633,7 @@ export const WeeklyOverviewView: React.FC<WeeklyOverviewViewProps> = ({
                               </div>
                             )}
                           </>
-                        ) : null}
+                        )}
                       </div>
                     </div>
                   </div>

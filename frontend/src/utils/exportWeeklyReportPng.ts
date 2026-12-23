@@ -97,6 +97,39 @@ function formatLeaveCanvasLabel(lv: UserLeaveItem): string {
   }
   return `${style.label} · ${scope}`;
 }
+
+function getWorkItemTimeKey(item: CalendarWorkItem): string {
+  if (item.work_time && /^\d{2}:\d{2}/.test(item.work_time)) {
+    return item.work_time.slice(0, 5);
+  }
+  if (item.created_at) {
+    try {
+      return new Date(item.created_at).toLocaleTimeString('en-GB', {
+        timeZone: 'Asia/Bangkok',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      });
+    } catch {
+      return '23:59';
+    }
+  }
+  return '23:59';
+}
+
+function getLeaveTimeKey(lv: UserLeaveItem): string {
+  if (lv.scope === 'full_day') return '00:00';
+  if (lv.start_time && /^\d{2}:\d{2}/.test(lv.start_time)) {
+    return lv.start_time.slice(0, 5);
+  }
+  return lv.scope === 'afternoon' ? '13:00' : '08:00';
+}
+
+function isAfternoonOrLateLeave(lv: UserLeaveItem): boolean {
+  if (lv.scope === 'full_day' || lv.scope === 'morning') return false;
+  if (lv.scope === 'afternoon') return true;
+  return getLeaveTimeKey(lv) >= '12:00';
+}
 const FONT_FAMILY =
   '"Bai Jamjuree", "Inter", "Sukhumvit Set", "Thonburi", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
 
@@ -296,9 +329,15 @@ function prioritizeCompactItems(items: CalendarWorkItem[]): {
   const sorted = [...items].sort((a, b) => {
     if (a.is_pinned !== b.is_pinned) return a.is_pinned ? -1 : 1;
     if (a.source_type !== b.source_type) return a.source_type === 'manual' ? -1 : 1;
+    const tCmp = getWorkItemTimeKey(a).localeCompare(getWorkItemTimeKey(b));
+    if (tCmp !== 0) return tCmp;
     return a.id - b.id;
   });
-  const shown = sorted.slice(0, COMPACT_DAY_LIMIT);
+  const shown = sorted.slice(0, COMPACT_DAY_LIMIT).sort((a, b) => {
+    const tCmp = getWorkItemTimeKey(a).localeCompare(getWorkItemTimeKey(b));
+    if (tCmp !== 0) return tCmp;
+    return a.id - b.id;
+  });
   const hidden = sorted.slice(COMPACT_DAY_LIMIT);
   const collapsedProjects = Array.from(
     new Set(hidden.map((it) => it.project_name || 'ไม่ระบุโปรเจกต์'))
@@ -477,43 +516,118 @@ export async function exportWeeklyReportPng(options: ExportWeeklyReportOptions):
     const hasSpans = spanLabels.length > 0;
     const hasCollapsed = !isPolished && day.collapsedCount > 0;
 
-    // Pre-measure leave pills wrapping rows (type + scope/time only, never note)
+    // Pre-measure chronological timeline blocks (interleaving work items and leave pills by time)
     interface MeasuredLeavePill {
       label: string;
       width: number;
       style: { label: string; bg: string; border: string; text: string; dot: string };
     }
-    const leaveRows: MeasuredLeavePill[][] = [];
-    if (day.leaves.length > 0) {
+    type MeasuredTimelineBlock =
+      | { kind: 'leaves'; rows: MeasuredLeavePill[][]; height: number }
+      | { kind: 'work'; measured: MeasuredItem };
+
+    const measureLeaveGroup = (group: UserLeaveItem[]): MeasuredLeavePill[][] => {
+      const rows: MeasuredLeavePill[][] = [];
+      if (group.length === 0) return rows;
       mctx.font = `600 13px ${FONT_FAMILY}`;
       const maxLeaveRowW = RIGHT_COL_W - 16;
       let curRow: MeasuredLeavePill[] = [];
       let curRowW = 0;
-      for (const lv of day.leaves) {
+      for (const lv of group) {
         const style = LEAVE_CANVAS_STYLES[lv.leave_type] || LEAVE_CANVAS_STYLES.other;
         const label = formatLeaveCanvasLabel(lv);
         const pillW = Math.min(maxLeaveRowW, Math.ceil(mctx.measureText(label).width) + 34);
         if (curRow.length > 0 && curRowW + 8 + pillW > maxLeaveRowW) {
-          leaveRows.push(curRow);
+          rows.push(curRow);
           curRow = [];
           curRowW = 0;
         }
         curRow.push({ label, width: pillW, style });
         curRowW += (curRow.length > 1 ? 8 : 0) + pillW;
       }
-      if (curRow.length > 0) leaveRows.push(curRow);
-    }
-    const hasLeaves = leaveRows.length > 0;
-    const leaveBlockH = hasLeaves ? leaveRows.length * 32 : 0;
+      if (curRow.length > 0) rows.push(curRow);
+      return rows;
+    };
 
+    const timelineBlocks: MeasuredTimelineBlock[] = [];
+    if (isPolished) {
+      const topLeaves = day.leaves.filter((lv) => !isAfternoonOrLateLeave(lv));
+      const bottomLeaves = day.leaves.filter((lv) => isAfternoonOrLateLeave(lv));
+      if (topLeaves.length > 0) {
+        const rows = measureLeaveGroup(topLeaves);
+        timelineBlocks.push({ kind: 'leaves', rows, height: rows.length * 32 });
+      }
+      for (const m of measuredItems) {
+        timelineBlocks.push({ kind: 'work', measured: m });
+      }
+      if (bottomLeaves.length > 0) {
+        const rows = measureLeaveGroup(bottomLeaves);
+        timelineBlocks.push({ kind: 'leaves', rows, height: rows.length * 32 });
+      }
+    } else {
+      const rawEntries: Array<
+        | { kind: 'leave'; timeKey: string; order: number; leave: UserLeaveItem }
+        | { kind: 'work'; timeKey: string; order: number; measured: MeasuredItem }
+      > = [];
+      measuredItems.forEach((m, idx) => {
+        rawEntries.push({
+          kind: 'work',
+          timeKey: m.item ? getWorkItemTimeKey(m.item) : '23:59',
+          order: idx,
+          measured: m,
+        });
+      });
+      day.leaves.forEach((lv, idx) => {
+        rawEntries.push({
+          kind: 'leave',
+          timeKey: getLeaveTimeKey(lv),
+          order: idx,
+          leave: lv,
+        });
+      });
+      rawEntries.sort((a, b) => {
+        const tCmp = a.timeKey.localeCompare(b.timeKey);
+        if (tCmp !== 0) return tCmp;
+        if (a.kind !== b.kind) return a.kind === 'leave' ? -1 : 1;
+        return a.order - b.order;
+      });
+
+      let pendingLeaves: UserLeaveItem[] = [];
+      const flushPendingLeaves = () => {
+        if (pendingLeaves.length === 0) return;
+        const rows = measureLeaveGroup(pendingLeaves);
+        timelineBlocks.push({ kind: 'leaves', rows, height: rows.length * 32 });
+        pendingLeaves = [];
+      };
+      for (const entry of rawEntries) {
+        if (entry.kind === 'leave') {
+          pendingLeaves.push(entry.leave);
+        } else {
+          flushPendingLeaves();
+          timelineBlocks.push({ kind: 'work', measured: entry.measured });
+        }
+      }
+      flushPendingLeaves();
+    }
+
+    const hasLeaves = day.leaves.length > 0;
     let rightHeight = 0;
     if (!hasItems && !hasSpans && !hasLeaves) {
       rightHeight = 46;
     } else if (!hasItems && !hasSpans && hasLeaves) {
-      rightHeight = Math.max(46, leaveBlockH + 4);
+      const totalLeaveH = timelineBlocks.reduce(
+        (sum, b) => sum + (b.kind === 'leaves' ? b.height : 0),
+        0
+      );
+      rightHeight = Math.max(46, totalLeaveH + 4);
     } else {
-      if (hasLeaves) rightHeight += leaveBlockH + 6;
-      rightHeight += measuredItems.reduce((sum, m) => sum + m.height + 8, 0);
+      for (const blk of timelineBlocks) {
+        if (blk.kind === 'leaves') {
+          rightHeight += blk.height + 6;
+        } else {
+          rightHeight += blk.measured.height + 8;
+        }
+      }
       if (hasCollapsed) rightHeight += 30;
       if (hasSpans) rightHeight += 28;
     }
@@ -523,7 +637,8 @@ export async function exportWeeklyReportPng(options: ExportWeeklyReportOptions):
       ...day,
       measuredItems,
       spanLabels,
-      leaveRows,
+      timelineBlocks,
+      hasLeaves,
       cardHeight,
     };
   });
@@ -714,7 +829,7 @@ export async function exportWeeklyReportPng(options: ExportWeeklyReportOptions):
     const dayFull = THAI_DAYS_FULL[dt.getDay()];
     const dayDateShort = formatThaiShortDate(day.date);
     const hasWork = day.measuredItems.length > 0 || day.spanLabels.length > 0;
-    const hasLeaves = day.leaveRows.length > 0;
+    const hasLeaves = day.hasLeaves;
 
     // Row Card
     roundRectPath(ctx, PAD_X, curY, CONTENT_W, day.cardHeight, 14);
@@ -768,38 +883,43 @@ export async function exportWeeklyReportPng(options: ExportWeeklyReportOptions):
       ctx.font = `400 14px ${FONT_FAMILY}`;
       ctx.fillText('— ไม่มีรายการบันทึกงานในวันนี้ —', rightX, curY + day.cardHeight / 2 + 5);
     } else {
-      if (hasLeaves) {
-        let leaveY =
-          !hasWork && day.leaveRows.length === 1
+      const singleCenteredLeave =
+        !hasWork &&
+        day.timelineBlocks.length === 1 &&
+        day.timelineBlocks[0].kind === 'leaves' &&
+        day.timelineBlocks[0].rows.length === 1;
+
+      for (const blk of day.timelineBlocks) {
+        if (blk.kind === 'leaves') {
+          let leaveY = singleCenteredLeave
             ? curY + Math.round((day.cardHeight - 26) / 2)
             : itemY;
-        ctx.font = `600 13px ${FONT_FAMILY}`;
-        for (const row of day.leaveRows) {
-          let lx = rightX;
-          for (const pill of row) {
-            roundRectPath(ctx, lx, leaveY, pill.width, 26, 13);
-            ctx.fillStyle = pill.style.bg;
-            ctx.fill();
-            ctx.strokeStyle = pill.style.border;
-            ctx.lineWidth = 1;
-            ctx.stroke();
+          ctx.font = `600 13px ${FONT_FAMILY}`;
+          for (const row of blk.rows) {
+            let lx = rightX;
+            for (const pill of row) {
+              roundRectPath(ctx, lx, leaveY, pill.width, 26, 13);
+              ctx.fillStyle = pill.style.bg;
+              ctx.fill();
+              ctx.strokeStyle = pill.style.border;
+              ctx.lineWidth = 1;
+              ctx.stroke();
 
-            ctx.beginPath();
-            ctx.arc(lx + 13, leaveY + 13, 3.5, 0, Math.PI * 2);
-            ctx.fillStyle = pill.style.dot;
-            ctx.fill();
+              ctx.beginPath();
+              ctx.arc(lx + 13, leaveY + 13, 3.5, 0, Math.PI * 2);
+              ctx.fillStyle = pill.style.dot;
+              ctx.fill();
 
-            ctx.fillStyle = pill.style.text;
-            ctx.fillText(pill.label, lx + 23, leaveY + 17.5);
-            lx += pill.width + 8;
+              ctx.fillStyle = pill.style.text;
+              ctx.fillText(pill.label, lx + 23, leaveY + 17.5);
+              lx += pill.width + 8;
+            }
+            leaveY += 32;
           }
-          leaveY += 32;
+          itemY = leaveY + 6;
+          continue;
         }
-        itemY = leaveY + (hasWork ? 6 : 0);
-      }
-
-      if (hasWork) {
-      for (const m of day.measuredItems) {
+        const m = blk.measured;
         // Subtle item row card
         roundRectPath(ctx, rightX, itemY, RIGHT_COL_W - 16, m.height, 10);
         ctx.fillStyle = '#F8FAFC';
@@ -900,7 +1020,6 @@ export async function exportWeeklyReportPng(options: ExportWeeklyReportOptions):
         const fullSpanLine = `↳ ดำเนินการต่อเนื่อง: ${spanSummary}${extraSpan}`;
         const clippedSpan = clipTextToWidth(ctx, fullSpanLine, RIGHT_COL_W - 24);
         ctx.fillText(clippedSpan, rightX + 8, itemY + 16);
-      }
       }
     }
 

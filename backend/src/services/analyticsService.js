@@ -310,7 +310,7 @@ export async function getWorkCalendar(
      JOIN categories c ON c.id = wi.category_id
      LEFT JOIN projects p ON p.id = wi.project_id
      WHERE ${where.join(' AND ')}
-     ORDER BY wi.work_date ASC, wi.is_pinned DESC, wi.id ASC`,
+     ORDER BY wi.work_date ASC, COALESCE(NULLIF(wi.work_time, ''), to_char(wi.created_at AT TIME ZONE 'Asia/Bangkok', 'HH24:MI:SS')) ASC, wi.id ASC`,
     params
   );
   const items = rawItems.map((r) => ({ ...r, is_pinned: Boolean(r.is_pinned) }));
@@ -445,7 +445,7 @@ export async function getWeeklyOverview(
      JOIN categories c ON c.id = wi.category_id
      LEFT JOIN projects p ON p.id = wi.project_id
      WHERE ${where.join(' AND ')}
-     ORDER BY wi.work_date ASC, wi.is_pinned DESC, wi.id ASC`,
+     ORDER BY wi.work_date ASC, COALESCE(NULLIF(wi.work_time, ''), to_char(wi.created_at AT TIME ZONE 'Asia/Bangkok', 'HH24:MI:SS')) ASC, wi.id ASC`,
     params
   );
   const items = rawItems.map((r) => ({ ...r, is_pinned: Boolean(r.is_pinned) }));

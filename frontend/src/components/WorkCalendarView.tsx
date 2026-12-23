@@ -333,64 +333,108 @@ export const WorkCalendarView: React.FC<WorkCalendarViewProps> = ({
                 </span>
               </div>
 
-              {activeDayBucket.leaves && activeDayBucket.leaves.length > 0 && (
-                <div className="space-y-2">
-                  {activeDayBucket.leaves.map((lv) => {
-                    const st = LEAVE_STYLE[lv.leave_type] || LEAVE_STYLE.other;
-                    return (
-                      <div
-                        key={`detail-lv-${lv.id}`}
-                        className={`rounded-lg p-3 flex flex-wrap items-start justify-between gap-2 ${st.pill}`}
-                      >
-                        <div className="space-y-1 min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                            <CalendarOff className="w-3.5 h-3.5 shrink-0" />
-                            <span className={`px-2 py-0.5 rounded-full font-semibold ${st.badge}`}>
-                              {st.label}
-                            </span>
-                            <span className="font-mono font-medium">
-                              {lv.start_time}–{lv.end_time}
-                            </span>
-                            <span className="opacity-80">
-                              ({LEAVE_SCOPE_SHORT[lv.scope] || lv.scope})
-                            </span>
-                          </div>
-                          {lv.note && <p className="text-xs opacity-90">{lv.note}</p>}
-                        </div>
-                        {onDeleteLeave && (
-                          <button
-                            type="button"
-                            disabled={deletingLeaveId === lv.id}
-                            onClick={async () => {
-                              if (!window.confirm('ต้องการลบรายการวันลานี้ใช่หรือไม่?')) return;
-                              setDeletingLeaveId(lv.id);
-                              try {
-                                await onDeleteLeave(lv.id);
-                              } finally {
-                                setDeletingLeaveId(null);
-                              }
-                            }}
-                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white/80 hover:bg-white border border-current/20 text-xs font-medium shrink-0"
-                            title="ลบวันลานี้"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            ลบ
-                          </button>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-
-              {activeDayBucket.exact_items.length === 0 && activeDayBucket.span_items.length === 0 ? (
+              {activeDayBucket.exact_items.length === 0 &&
+              activeDayBucket.span_items.length === 0 &&
+              (!activeDayBucket.leaves || activeDayBucket.leaves.length === 0) ? (
                 <p className="text-xs text-slate-500">ไม่มีรายการงานในวันนี้</p>
               ) : (
                 <div className="space-y-2">
                   {[
-                    ...activeDayBucket.exact_items.map((item) => ({ item, isExact: true })),
-                    ...activeDayBucket.span_items.map((item) => ({ item, isExact: false })),
-                  ].map(({ item, isExact }) => (
+                    ...(activeDayBucket.leaves || []).map((lv, idx) => ({
+                      kind: 'leave' as const,
+                      timeKey:
+                        lv.scope === 'full_day'
+                          ? '00:00'
+                          : lv.start_time && /^\d{2}:\d{2}/.test(lv.start_time)
+                            ? lv.start_time.slice(0, 5)
+                            : lv.scope === 'afternoon'
+                              ? '13:00'
+                              : '08:00',
+                      order: idx,
+                      lv,
+                    })),
+                    ...activeDayBucket.exact_items.map((item, idx) => ({
+                      kind: 'work' as const,
+                      timeKey:
+                        item.work_time && /^\d{2}:\d{2}/.test(item.work_time)
+                          ? item.work_time.slice(0, 5)
+                          : item.created_at
+                            ? new Date(item.created_at).toLocaleTimeString('en-GB', {
+                                timeZone: 'Asia/Bangkok',
+                                hour: '2-digit',
+                                minute: '2-digit',
+                                hour12: false,
+                              })
+                            : '23:59',
+                      order: idx,
+                      item,
+                      isExact: true,
+                    })),
+                  ]
+                    .sort((a, b) => {
+                      const tCmp = a.timeKey.localeCompare(b.timeKey);
+                      if (tCmp !== 0) return tCmp;
+                      if (a.kind !== b.kind) return a.kind === 'leave' ? -1 : 1;
+                      return a.order - b.order;
+                    })
+                    .concat(
+                      activeDayBucket.span_items.map((item, idx) => ({
+                        kind: 'work' as const,
+                        timeKey: '99:99',
+                        order: idx,
+                        item,
+                        isExact: false,
+                      }))
+                    )
+                    .map((entry) => {
+                      if (entry.kind === 'leave') {
+                        const lv = entry.lv;
+                        const st = LEAVE_STYLE[lv.leave_type] || LEAVE_STYLE.other;
+                        return (
+                          <div
+                            key={`detail-lv-${lv.id}`}
+                            className={`rounded-lg p-3 flex flex-wrap items-start justify-between gap-2 ${st.pill}`}
+                          >
+                            <div className="space-y-1 min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                                <CalendarOff className="w-3.5 h-3.5 shrink-0" />
+                                <span className={`px-2 py-0.5 rounded-full font-semibold ${st.badge}`}>
+                                  {st.label}
+                                </span>
+                                <span className="font-mono font-medium">
+                                  {lv.start_time}–{lv.end_time}
+                                </span>
+                                <span className="opacity-80">
+                                  ({LEAVE_SCOPE_SHORT[lv.scope] || lv.scope})
+                                </span>
+                              </div>
+                              {lv.note && <p className="text-xs opacity-90">{lv.note}</p>}
+                            </div>
+                            {onDeleteLeave && (
+                              <button
+                                type="button"
+                                disabled={deletingLeaveId === lv.id}
+                                onClick={async () => {
+                                  if (!window.confirm('ต้องการลบรายการวันลานี้ใช่หรือไม่?')) return;
+                                  setDeletingLeaveId(lv.id);
+                                  try {
+                                    await onDeleteLeave(lv.id);
+                                  } finally {
+                                    setDeletingLeaveId(null);
+                                  }
+                                }}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white/80 hover:bg-white border border-current/20 text-xs font-medium shrink-0"
+                                title="ลบวันลานี้"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                ลบ
+                              </button>
+                            )}
+                          </div>
+                        );
+                      }
+                      const { item, isExact } = entry;
+                      return (
                     <div
                       key={`detail-${item.id}-${isExact ? 'e' : 's'}`}
                       className="bg-white rounded-lg border border-slate-200 p-3 flex flex-wrap items-start justify-between gap-2"
@@ -478,7 +522,8 @@ export const WorkCalendarView: React.FC<WorkCalendarViewProps> = ({
                         )}
                       </div>
                     </div>
-                  ))}
+                      );
+                    })}
                 </div>
               )}
             </div>
