@@ -94,53 +94,94 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
     loadItems();
   }, [loadItems]);
 
+  const lastAutoSyncAtRef = useRef<number>(0);
+
   const runSyncAll = useCallback(
     async ({ staleOnly = false }: { staleOnly?: boolean } = {}) => {
-      setSyncingAll(true);
-      if (!staleOnly) setSyncNotice(null);
+      if (!staleOnly) {
+        setSyncingAll(true);
+        setSyncNotice(null);
+      }
       try {
-        const res = await api.syncAllRepositories({
-          stale_only: staleOnly,
-          max_age_hours: 24,
-        });
-        if (res.targeted_count === 0) {
-          if (!staleOnly) {
+        const res = await api.syncAllRepositories(
+          staleOnly
+            ? {
+                stale_only: true,
+                max_age_minutes: 5,
+                smart_check: true,
+              }
+            : {
+                stale_only: false,
+                smart_check: false,
+              }
+        );
+
+        if (staleOnly) {
+          // Smart Auto-Sync stays completely quiet when nothing changed
+          if (res.total_commits_fetched > 0) {
+            await Promise.all([loadMeta(), loadItems()]);
             setSyncNotice({
               ok: true,
-              text: res.total_active === 0 ? 'ยังไม่มี Repository ที่เปิดใช้งาน' : 'ทุก Repository เป็นข้อมูลล่าสุดแล้ว',
+              text: `Auto-sync พบ ${res.total_commits_fetched} commit ใหม่ (อัปเดต ${res.synced_count} repo)`,
             });
           }
           return;
         }
+
+        if (res.targeted_count === 0) {
+          setSyncNotice({
+            ok: true,
+            text: res.total_active === 0 ? 'ยังไม่มี Repository ที่เปิดใช้งาน' : 'ทุก Repository เป็นข้อมูลล่าสุดแล้ว',
+          });
+          return;
+        }
         await Promise.all([loadMeta(), loadItems()]);
-        const prefix = staleOnly ? 'Auto-sync (>1 วัน)' : 'Sync All';
         if (res.failed_count > 0) {
           setSyncNotice({
             ok: false,
-            text: `${prefix}: สำเร็จ ${res.synced_count}/${res.targeted_count} repo, ล้มเหลว ${res.failed_count} repo (ดึงเพิ่ม ${res.total_commits_fetched} commit)`,
+            text: `Sync All: สำเร็จ ${res.synced_count}/${res.targeted_count} repo, ล้มเหลว ${res.failed_count} repo (ดึงเพิ่ม ${res.total_commits_fetched} commit)`,
           });
         } else {
           setSyncNotice({
             ok: true,
-            text: `${prefix} สำเร็จ ${res.synced_count} repo: ดึงเพิ่ม ${res.total_commits_fetched} commit ใหม่`,
+            text: `Sync All สำเร็จ ${res.synced_count} repo: ดึงเพิ่ม ${res.total_commits_fetched} commit ใหม่`,
           });
         }
       } catch (err) {
-        setSyncNotice({
-          ok: false,
-          text: err instanceof Error ? err.message : 'Sync All ไม่สำเร็จ',
-        });
+        if (!staleOnly) {
+          setSyncNotice({
+            ok: false,
+            text: err instanceof Error ? err.message : 'Sync All ไม่สำเร็จ',
+          });
+        }
       } finally {
-        setSyncingAll(false);
+        if (!staleOnly) setSyncingAll(false);
       }
     },
     [loadItems, loadMeta]
   );
 
   useEffect(() => {
-    if (autoSyncTriggeredRef.current) return;
-    autoSyncTriggeredRef.current = true;
-    runSyncAll({ staleOnly: true });
+    const triggerSmartSync = () => {
+      const now = Date.now();
+      // Client-side throttle (2 min) so rapid iPhone PWA app-switching never spams the server
+      if (now - lastAutoSyncAtRef.current < 2 * 60 * 1000) return;
+      lastAutoSyncAtRef.current = now;
+      runSyncAll({ staleOnly: true });
+    };
+
+    if (!autoSyncTriggeredRef.current) {
+      autoSyncTriggeredRef.current = true;
+      triggerSmartSync();
+    }
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        triggerSmartSync();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange);
   }, [runSyncAll]);
 
   const handleQuickRange = (preset: 'this_week' | 'last_week' | 'this_month' | 'all') => {

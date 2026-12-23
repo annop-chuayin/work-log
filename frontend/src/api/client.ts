@@ -219,18 +219,21 @@ export const api = {
     since_days?: number;
     stale_only?: boolean;
     max_age_hours?: number;
+    max_age_minutes?: number;
+    smart_check?: boolean;
   }) =>
     request<{
       total_active: number;
       targeted_count: number;
       synced_count: number;
+      unchanged_count?: number;
       skipped_count: number;
       failed_count: number;
       total_commits_fetched: number;
       results: Array<{
         repository_id: number;
         name: string;
-        status: 'success' | 'failed';
+        status: 'success' | 'unchanged' | 'failed';
         commits_fetched?: number;
         commits_scanned?: number;
         error?: string;

@@ -20,6 +20,9 @@ export const env = {
     process.env.DATABASE_URL ||
     'postgresql://worklog:worklog_dev_pass@localhost:5432/worklog_hub',
   gitCacheDir: resolveDirPath(process.env.GIT_CACHE_DIR, './data/git-cache'),
+  autoSyncIntervalMinutes: Number(process.env.AUTO_SYNC_INTERVAL_MINUTES ?? 15),
+  autoSyncStartHour: Number(process.env.AUTO_SYNC_START_HOUR ?? 7),
+  autoSyncEndHour: Number(process.env.AUTO_SYNC_END_HOUR ?? 23),
   appEncryptionKey:
     process.env.APP_ENCRYPTION_KEY ||
     '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',

@@ -203,8 +203,54 @@ function parseGitLogOutput(raw) {
   return commits;
 }
 
-export async function syncRepository(userId, repoId, { sinceDays = null } = {}) {
+// Per-repo mutex so concurrent triggers (auto-sync + user click) never collide on the same bare .git cache
+const activeSyncByRepo = new Map();
+
+async function getRemoteBranchHeadHash(repo, envExtra) {
+  const { stdout } = await runGit(
+    ['ls-remote', '--heads', repo.repo_url, repo.branch],
+    { envExtra, timeoutMs: 30000 }
+  );
+  const trimmed = stdout.trim();
+  if (!trimmed) return null;
+  const [hash] = trimmed.split(/\s+/);
+  return hash && /^[0-9a-f]{40}$/i.test(hash) ? hash : null;
+}
+
+async function getLocalBranchHeadHash(cachePath, branch) {
+  try {
+    const { stdout } = await runGit(
+      ['-C', cachePath, 'rev-parse', `refs/heads/${branch}`],
+      { timeoutMs: 10000 }
+    );
+    const hash = stdout.trim();
+    return /^[0-9a-f]{40}$/i.test(hash) ? hash : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function syncRepository(
+  userId,
+  repoId,
+  { sinceDays = null, smartCheck = false } = {}
+) {
   const uid = Number(userId);
+  const repoKey = `${uid}:${Number(repoId)}`;
+  if (activeSyncByRepo.has(repoKey)) {
+    return activeSyncByRepo.get(repoKey);
+  }
+
+  const job = runSyncRepositoryInternal(uid, repoId, { sinceDays, smartCheck });
+  activeSyncByRepo.set(repoKey, job);
+  try {
+    return await job;
+  } finally {
+    activeSyncByRepo.delete(repoKey);
+  }
+}
+
+async function runSyncRepositoryInternal(uid, repoId, { sinceDays = null, smartCheck = false } = {}) {
   const repo = await getRepositoryById(uid, repoId, { includeSecret: true });
   if (!repo) {
     const err = new Error('Repository not found.');
@@ -212,19 +258,48 @@ export async function syncRepository(userId, repoId, { sinceDays = null } = {}) 
     throw err;
   }
 
-  const startedAt = new Date().toISOString();
-  const logRow = await queryOne(
-    `INSERT INTO sync_logs (user_id, repository_id, status, commits_fetched, started_at)
-     VALUES ($1, $2, 'failed', 0, $3)
-     RETURNING id`,
-    [uid, repo.id, startedAt]
-  );
-  const syncLogId = logRow.id;
-
   const userCacheDir = path.join(env.gitCacheDir, `u-${uid}`);
   const cachePath = repo.local_cache_path || path.join(userCacheDir, `repo-${repo.id}.git`);
 
   return withGitAuth(repo, async (envExtra, secrets) => {
+    let remoteHeadHash = null;
+
+    // Fast path: when smartCheck is enabled and repo already has a cached bare clone + known hash,
+    // check remote HEAD with a single lightweight `git ls-remote` before doing any fetch/log/sync_logs write.
+    if (smartCheck && !sinceDays && repo.last_synced_hash && fs.existsSync(cachePath)) {
+      try {
+        remoteHeadHash = await getRemoteBranchHeadHash(repo, envExtra);
+        if (remoteHeadHash && remoteHeadHash === repo.last_synced_hash) {
+          const checkedAt = new Date().toISOString();
+          await query(
+            `UPDATE git_repositories
+             SET last_synced_at = $1
+             WHERE id = $2 AND user_id = $3`,
+            [checkedAt, repo.id, uid]
+          );
+          return {
+            status: 'unchanged',
+            repository_id: repo.id,
+            commits_scanned: 0,
+            commits_fetched: 0,
+            last_synced_hash: repo.last_synced_hash,
+            last_synced_at: checkedAt,
+          };
+        }
+      } catch {
+        // Fall through to normal fetch path so real connectivity errors are logged properly
+      }
+    }
+
+    const startedAt = new Date().toISOString();
+    const logRow = await queryOne(
+      `INSERT INTO sync_logs (user_id, repository_id, status, commits_fetched, started_at)
+       VALUES ($1, $2, 'failed', 0, $3)
+       RETURNING id`,
+      [uid, repo.id, startedAt]
+    );
+    const syncLogId = logRow.id;
+
     try {
       const parentDir = path.dirname(cachePath);
       if (!fs.existsSync(parentDir)) {
@@ -310,7 +385,9 @@ export async function syncRepository(userId, repoId, { sinceDays = null } = {}) 
       });
 
       const finishedAt = new Date().toISOString();
-      const latestHash = commits[0]?.hash || repo.last_synced_hash || null;
+      const branchHeadHash =
+        remoteHeadHash || (await getLocalBranchHeadHash(cachePath, repo.branch));
+      const latestHash = branchHeadHash || commits[0]?.hash || repo.last_synced_hash || null;
 
       await query(
         `UPDATE git_repositories
@@ -354,45 +431,68 @@ export async function syncRepository(userId, repoId, { sinceDays = null } = {}) 
 // Per-user mutex so users don't block each other during Sync All
 const activeSyncAllByUser = new Map();
 
-function isRepositoryStale(repo, maxAgeHours) {
+function isRepositoryStale(repo, maxAgeMs) {
   if (!repo.last_synced_at) return true;
   const lastMs = Date.parse(repo.last_synced_at);
   if (!Number.isFinite(lastMs)) return true;
-  return Date.now() - lastMs >= maxAgeHours * 3600 * 1000;
+  return Date.now() - lastMs >= maxAgeMs;
 }
 
 export async function syncAllRepositories(
   userId,
-  { sinceDays = null, staleOnly = false, maxAgeHours = 24 } = {}
+  {
+    sinceDays = null,
+    staleOnly = false,
+    maxAgeHours = 24,
+    maxAgeMinutes = null,
+    smartCheck = false,
+  } = {}
 ) {
   const uid = Number(userId);
   if (activeSyncAllByUser.has(uid)) {
     return activeSyncAllByUser.get(uid);
   }
 
+  const maxAgeMs =
+    maxAgeMinutes !== null && Number.isFinite(Number(maxAgeMinutes)) && Number(maxAgeMinutes) > 0
+      ? Number(maxAgeMinutes) * 60 * 1000
+      : Number(maxAgeHours || 24) * 3600 * 1000;
+
   const job = (async () => {
     const activeRepos = (await listRepositories(uid)).filter((r) => r.is_active);
     const targets = staleOnly
-      ? activeRepos.filter((r) => isRepositoryStale(r, maxAgeHours))
+      ? activeRepos.filter((r) => isRepositoryStale(r, maxAgeMs))
       : activeRepos;
 
     const results = [];
     let syncedCount = 0;
+    let unchangedCount = 0;
     let failedCount = 0;
     let totalCommitsFetched = 0;
 
     for (const repo of targets) {
       try {
-        const res = await syncRepository(uid, repo.id, { sinceDays });
-        syncedCount += 1;
-        totalCommitsFetched += res.commits_fetched || 0;
-        results.push({
-          repository_id: repo.id,
-          name: repo.name,
-          status: 'success',
-          commits_fetched: res.commits_fetched,
-          commits_scanned: res.commits_scanned,
-        });
+        const res = await syncRepository(uid, repo.id, { sinceDays, smartCheck });
+        if (res.status === 'unchanged') {
+          unchangedCount += 1;
+          results.push({
+            repository_id: repo.id,
+            name: repo.name,
+            status: 'unchanged',
+            commits_fetched: 0,
+            commits_scanned: 0,
+          });
+        } else {
+          syncedCount += 1;
+          totalCommitsFetched += res.commits_fetched || 0;
+          results.push({
+            repository_id: repo.id,
+            name: repo.name,
+            status: 'success',
+            commits_fetched: res.commits_fetched,
+            commits_scanned: res.commits_scanned,
+          });
+        }
       } catch (err) {
         failedCount += 1;
         results.push({
@@ -408,6 +508,7 @@ export async function syncAllRepositories(
       total_active: activeRepos.length,
       targeted_count: targets.length,
       synced_count: syncedCount,
+      unchanged_count: unchangedCount,
       skipped_count: activeRepos.length - targets.length,
       failed_count: failedCount,
       total_commits_fetched: totalCommitsFetched,

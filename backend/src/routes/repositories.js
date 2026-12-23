@@ -60,6 +60,8 @@ const syncAllBodySchema = z.object({
   since_days: z.coerce.number().int().positive().max(3650).optional(),
   stale_only: z.boolean().optional().default(false),
   max_age_hours: z.coerce.number().positive().max(8760).optional().default(24),
+  max_age_minutes: z.coerce.number().positive().max(525600).optional(),
+  smart_check: z.boolean().optional().default(false),
 });
 
 export async function repositoryRoutes(fastify) {
@@ -167,6 +169,8 @@ export async function repositoryRoutes(fastify) {
       sinceDays: parsed.data.since_days,
       staleOnly: parsed.data.stale_only,
       maxAgeHours: parsed.data.max_age_hours,
+      maxAgeMinutes: parsed.data.max_age_minutes ?? null,
+      smartCheck: parsed.data.smart_check,
     });
   });
 
