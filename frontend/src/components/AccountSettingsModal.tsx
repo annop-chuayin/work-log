@@ -34,6 +34,7 @@ interface AccountSettingsModalProps {
   user: UserProfile;
   onClose: () => void;
   onUserUpdated: (user: UserProfile) => void;
+  onLogout: () => Promise<void> | void;
 }
 
 type SettingsTab = 'profile' | 'ai' | 'webhooks' | 'users' | 'ai-policy';
@@ -43,9 +44,29 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
   user,
   onClose,
   onUserUpdated,
+  onLogout,
 }) => {
   const [tab, setTab] = useState<SettingsTab>('profile');
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const [confirmLogoutOpen, setConfirmLogoutOpen] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
+
+  useEffect(() => {
+    if (!open) {
+      setConfirmLogoutOpen(false);
+      setLoggingOut(false);
+    }
+  }, [open]);
+
+  const handleConfirmLogout = async () => {
+    setLoggingOut(true);
+    try {
+      await onLogout();
+    } finally {
+      setLoggingOut(false);
+      setConfirmLogoutOpen(false);
+    }
+  };
 
   // Profile & BYOK Gemini Key
   const [displayName, setDisplayName] = useState(user.display_name);
@@ -1077,7 +1098,76 @@ HTTP Method: POST
             <AdminAiPolicySection onNotice={setNotice} />
           )}
         </div>
+
+        {/* Footer with Logout (safely tucked inside Account Settings) */}
+        <div className="px-5 py-3 border-t border-slate-200 bg-slate-50/80 flex items-center justify-between gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setConfirmLogoutOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-rose-200 bg-white hover:bg-rose-50 text-rose-600 text-xs font-semibold transition"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            ออกจากระบบ (เครื่องนี้)
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-3.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 text-xs font-medium transition"
+          >
+            ปิด
+          </button>
+        </div>
       </div>
+
+      {/* Confirmation Dialog before Logout */}
+      {confirmLogoutOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4"
+          onClick={() => {
+            if (!loggingOut) setConfirmLogoutOpen(false);
+          }}
+        >
+          <div
+            className="w-full max-w-sm rounded-2xl bg-white border border-slate-200 shadow-xl p-5 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-9 h-9 rounded-full bg-rose-50 text-rose-600 flex items-center justify-center shrink-0">
+                <LogOut className="w-4 h-4" />
+              </div>
+              <div className="space-y-1 min-w-0">
+                <h3 className="text-sm font-bold text-slate-900">ยืนยันออกจากระบบ</h3>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  ต้องการออกจากระบบบัญชี <span className="font-semibold text-slate-800">@{user.username}</span> บนอุปกรณ์นี้ใช่หรือไม่?
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={loggingOut}
+                onClick={() => setConfirmLogoutOpen(false)}
+                className="px-3.5 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-700 text-xs font-medium transition"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="button"
+                disabled={loggingOut}
+                onClick={handleConfirmLogout}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-semibold transition"
+              >
+                {loggingOut ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <LogOut className="w-3.5 h-3.5" />
+                )}
+                <span>{loggingOut ? 'กำลังออก...' : 'ออกจากระบบ'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

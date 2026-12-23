@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { BarChart3, Bell, FolderKanban, GitBranch, HelpCircle, KeyRound, LayoutDashboard, Loader2, LogOut, Settings, Zap } from 'lucide-react';
+import { BarChart3, Bell, FolderKanban, GitBranch, HelpCircle, KeyRound, LayoutDashboard, Loader2, Settings, Zap } from 'lucide-react';
 import { api } from './api/client';
 import type { AppNotification, UserProfile } from './types';
 import { LoginPage } from './pages/LoginPage';
@@ -226,13 +226,6 @@ export function App() {
                 <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-amber-500 ring-2 ring-white" />
               )}
             </button>
-            <button
-              type="button"
-              onClick={handleLogout}
-              className="inline-flex items-center gap-1 px-3 py-2 sm:px-2.5 sm:py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-100"
-            >
-              <LogOut className="w-3.5 h-3.5" /> ออก
-            </button>
           </div>
         </div>
       </header>
@@ -296,6 +289,7 @@ export function App() {
         user={user}
         onClose={() => setSettingsOpen(false)}
         onUserUpdated={(updated) => setUser(updated)}
+        onLogout={handleLogout}
       />
       <NotificationDrawer
         open={notifOpen}
