@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  CalendarOff,
   CalendarRange,
   Check,
   ChevronDown,
@@ -27,6 +28,7 @@ import { api } from '../api/client';
 import type {
   CalendarWorkItem,
   PolishedDay,
+  UserLeaveItem,
   WeeklyOverviewResponse,
   WeeklyPolishedReport,
 } from '../types';
@@ -76,6 +78,51 @@ const THAI_MONTHS_SHORT = [
 ];
 
 const COMPACT_DAY_LIMIT = 4;
+
+const LEAVE_TYPE_META: Record<
+  string,
+  { label: string; badgeClass: string; dotClass: string }
+> = {
+  annual: {
+    label: 'ลาพักร้อน',
+    badgeClass: 'bg-sky-50 border-sky-200 text-sky-800',
+    dotClass: 'bg-sky-500',
+  },
+  sick: {
+    label: 'ลาป่วย',
+    badgeClass: 'bg-rose-50 border-rose-200 text-rose-800',
+    dotClass: 'bg-rose-500',
+  },
+  personal: {
+    label: 'ลากิจ',
+    badgeClass: 'bg-amber-50 border-amber-200 text-amber-800',
+    dotClass: 'bg-amber-500',
+  },
+  wfh: {
+    label: 'WFH / นอกสถานที่',
+    badgeClass: 'bg-violet-50 border-violet-200 text-violet-800',
+    dotClass: 'bg-violet-500',
+  },
+  other: {
+    label: 'ลาอื่นๆ',
+    badgeClass: 'bg-slate-100 border-slate-200 text-slate-700',
+    dotClass: 'bg-slate-500',
+  },
+};
+
+function formatLeaveScopeText(lv: UserLeaveItem): string {
+  if (lv.scope === 'morning') return 'ครึ่งเช้า';
+  if (lv.scope === 'afternoon') return 'ครึ่งบ่าย';
+  if (lv.scope === 'hourly' && lv.start_time && lv.end_time) {
+    return `${lv.start_time}–${lv.end_time}`;
+  }
+  return 'ทั้งวัน';
+}
+
+function formatLeaveBadgeText(lv: UserLeaveItem): string {
+  const meta = LEAVE_TYPE_META[lv.leave_type] || LEAVE_TYPE_META.other;
+  return `${meta.label} · ${formatLeaveScopeText(lv)}`;
+}
 
 function parseIso(iso: string): Date {
   const [y, m, d] = iso.split('-').map(Number);
@@ -160,7 +207,8 @@ function prioritizeCompactItems(items: CalendarWorkItem[]): {
 
 function formatPolishedReportAsText(
   data: WeeklyOverviewResponse,
-  report: WeeklyPolishedReport
+  report: WeeklyPolishedReport,
+  showLeaves = true
 ): string {
   const lines: string[] = [];
   lines.push(`📊 สรุปภาพรวมการทำงานประจำสัปดาห์ (${formatThaiRangeLabel(data.week_start, data.week_end)})`);
@@ -169,11 +217,25 @@ function formatPolishedReportAsText(
   }
   lines.push('');
 
+  const leavesByDate = new Map<string, UserLeaveItem[]>();
+  if (showLeaves) {
+    for (const day of data.days || []) {
+      if (day.leaves && day.leaves.length > 0) {
+        leavesByDate.set(day.date, day.leaves);
+      }
+    }
+  }
+
   for (const d of report.days || []) {
-    if (!d.bullets || d.bullets.length === 0) continue;
+    const dayLeaves = showLeaves ? leavesByDate.get(d.date) || [] : [];
+    const hasBullets = Boolean(d.bullets && d.bullets.length > 0);
+    if (!hasBullets && dayLeaves.length === 0) continue;
     const dt = parseIso(d.date);
     lines.push(`🗓 ${THAI_DAYS_FULL[dt.getDay()]} ${formatThaiShortDate(d.date)}`);
-    for (const b of d.bullets) {
+    for (const lv of dayLeaves) {
+      lines.push(`• [วันลา] ${formatLeaveBadgeText(lv)}`);
+    }
+    for (const b of d.bullets || []) {
       lines.push(`• [${b.project_name || 'งานทั่วไป'}] ${b.text}`);
     }
     lines.push('');
@@ -206,6 +268,7 @@ export const WeeklyOverviewView: React.FC<WeeklyOverviewViewProps> = ({
 }) => {
   const [compactMode, setCompactMode] = useState(false);
   const [curateMode, setCurateMode] = useState(false);
+  const [showLeaves, setShowLeaves] = useState(true);
   const [hiddenIds, setHiddenIds] = useState<Set<number>>(new Set());
   const [includeDigestInImage, setIncludeDigestInImage] = useState(false);
   const [digestExpanded, setDigestExpanded] = useState(false);
@@ -263,7 +326,14 @@ export const WeeklyOverviewView: React.FC<WeeklyOverviewViewProps> = ({
 
   const resetHiddenItems = () => setHiddenIds(new Set());
 
-  const { visibleStats, byProjectVisible, dayRows, currentSelectedIdsKey } = useMemo(() => {
+  const {
+    visibleStats,
+    byProjectVisible,
+    dayRows,
+    leavesByDate,
+    totalLeavesCount,
+    currentSelectedIdsKey,
+  } = useMemo(() => {
     if (!data) {
       return {
         visibleStats: { total: 0, activeDays: 0, projects: 0, hiddenCount: 0 },
@@ -277,7 +347,10 @@ export const WeeklyOverviewView: React.FC<WeeklyOverviewViewProps> = ({
           collapsedCount: number;
           collapsedProjects: string[];
           spanVisible: CalendarWorkItem[];
+          leaves: UserLeaveItem[];
         }>,
+        leavesByDate: new Map<string, UserLeaveItem[]>(),
+        totalLeavesCount: 0,
         currentSelectedIdsKey: '',
       };
     }
@@ -312,8 +385,18 @@ export const WeeklyOverviewView: React.FC<WeeklyOverviewViewProps> = ({
         collapsedCount: compactInfo.collapsedCount,
         collapsedProjects: compactInfo.collapsedProjects,
         spanVisible,
+        leaves: day.leaves || [],
       };
     });
+
+    const lMap = new Map<string, UserLeaveItem[]>();
+    let leaveCount = 0;
+    for (const r of rows) {
+      if (r.leaves.length > 0) {
+        lMap.set(r.date, r.leaves);
+        leaveCount += r.leaves.length;
+      }
+    }
 
     const pMap = new Map<string, { name: string; color: string; count: number }>();
     for (const it of visibleAll) {
@@ -348,6 +431,8 @@ export const WeeklyOverviewView: React.FC<WeeklyOverviewViewProps> = ({
       },
       byProjectVisible: byProject,
       dayRows: rows,
+      leavesByDate: lMap,
+      totalLeavesCount: leaveCount,
       currentSelectedIdsKey,
     };
   }, [data, hiddenIds, compactMode, curateMode, autoSpan]);
@@ -471,6 +556,7 @@ export const WeeklyOverviewView: React.FC<WeeklyOverviewViewProps> = ({
         includeDigestInImage,
         projectFilterName,
         polishedReport: viewMode === 'polished' ? polishedReport : null,
+        showLeaves,
       });
     } catch (err) {
       setExportError(err instanceof Error ? err.message : 'ส่งออกรูปภาพไม่สำเร็จ');
@@ -503,7 +589,7 @@ export const WeeklyOverviewView: React.FC<WeeklyOverviewViewProps> = ({
 
   const handleCopyPolished = async () => {
     if (!data || !polishedReport) return;
-    const text = formatPolishedReportAsText(data, polishedReport);
+    const text = formatPolishedReportAsText(data, polishedReport, showLeaves);
     try {
       await navigator.clipboard.writeText(text);
       setCopiedPolished(true);
@@ -758,6 +844,24 @@ export const WeeklyOverviewView: React.FC<WeeklyOverviewViewProps> = ({
               >
                 <Sparkles className="w-3.5 h-3.5" />
                 <span>งานต่อเนื่อง</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowLeaves((v) => !v)}
+                className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-2 sm:py-1.5 rounded-lg border text-xs font-medium transition ${
+                  showLeaves
+                    ? 'bg-sky-50 border-sky-300 text-sky-700'
+                    : 'bg-white border-slate-200 text-slate-600'
+                }`}
+              >
+                <CalendarOff className="w-3.5 h-3.5" />
+                <span>แสดงวันลา</span>
+                {totalLeavesCount > 0 && (
+                  <span className="px-1.5 py-0.5 rounded-full bg-sky-100 text-sky-700 text-[10px] font-semibold">
+                    {totalLeavesCount}
+                  </span>
+                )}
               </button>
 
               {viewMode === 'raw' && (
@@ -1045,6 +1149,8 @@ export const WeeklyOverviewView: React.FC<WeeklyOverviewViewProps> = ({
                     }
                   }
                   const hasAnyWork = pDay.bullets.length > 0 || spanLabels.length > 0;
+                  const dayLeaves = showLeaves ? leavesByDate.get(pDay.date) || [] : [];
+                  const hasLeaves = dayLeaves.length > 0;
 
                   return (
                     <div
@@ -1054,6 +1160,8 @@ export const WeeklyOverviewView: React.FC<WeeklyOverviewViewProps> = ({
                           ? 'bg-white border-violet-300 ring-1 ring-violet-100'
                           : hasAnyWork
                           ? 'bg-white border-slate-200'
+                          : hasLeaves
+                          ? 'bg-white border-sky-200/90'
                           : 'bg-slate-50/70 border-slate-200/80'
                       }`}
                     >
@@ -1062,6 +1170,8 @@ export const WeeklyOverviewView: React.FC<WeeklyOverviewViewProps> = ({
                           className={`sm:w-40 shrink-0 px-3.5 py-2.5 sm:py-3.5 border-b sm:border-b-0 sm:border-r border-slate-100 flex sm:flex-col items-center sm:items-start justify-between sm:justify-start gap-1 ${
                             hasAnyWork
                               ? 'border-l-4 border-l-violet-500'
+                              : hasLeaves
+                              ? 'border-l-4 border-l-sky-400'
                               : 'border-l-4 border-l-slate-300'
                           }`}
                         >
@@ -1072,6 +1182,8 @@ export const WeeklyOverviewView: React.FC<WeeklyOverviewViewProps> = ({
                                   ? 'text-violet-700'
                                   : hasAnyWork
                                   ? 'text-slate-900'
+                                  : hasLeaves
+                                  ? 'text-slate-700'
                                   : 'text-slate-400'
                               }`}
                             >
@@ -1092,11 +1204,27 @@ export const WeeklyOverviewView: React.FC<WeeklyOverviewViewProps> = ({
                         </div>
 
                         <div className="flex-1 p-3 sm:p-3.5 space-y-2">
-                          {!hasAnyWork && !editingPolished ? (
+                          {hasLeaves && (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {dayLeaves.map((lv) => {
+                                const meta = LEAVE_TYPE_META[lv.leave_type] || LEAVE_TYPE_META.other;
+                                return (
+                                  <span
+                                    key={`pleave-${pDay.date}-${lv.id}`}
+                                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs font-semibold ${meta.badgeClass}`}
+                                  >
+                                    <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${meta.dotClass}`} />
+                                    <span>{formatLeaveBadgeText(lv)}</span>
+                                  </span>
+                                );
+                              })}
+                            </div>
+                          )}
+                          {!hasAnyWork && !hasLeaves && !editingPolished ? (
                             <p className="text-xs text-slate-400 py-1">
                               — ไม่มีรายการบันทึกงานในวันนี้ —
                             </p>
-                          ) : (
+                          ) : (hasAnyWork || editingPolished) ? (
                             <>
                               {pDay.bullets.map((b, idx) => (
                                 <div
@@ -1160,7 +1288,7 @@ export const WeeklyOverviewView: React.FC<WeeklyOverviewViewProps> = ({
                                 </div>
                               )}
                             </>
-                          )}
+                          ) : null}
                         </div>
                       </div>
                     </div>
@@ -1194,6 +1322,8 @@ export const WeeklyOverviewView: React.FC<WeeklyOverviewViewProps> = ({
                 const isToday = day.date === today;
                 const displayItems = curateMode ? day.allExact : day.shownExact;
                 const hasAnyWork = displayItems.length > 0 || day.spanVisible.length > 0;
+                const dayLeaves = showLeaves ? day.leaves : [];
+                const hasLeaves = dayLeaves.length > 0;
 
                 return (
                   <div
@@ -1203,6 +1333,8 @@ export const WeeklyOverviewView: React.FC<WeeklyOverviewViewProps> = ({
                         ? 'bg-white border-indigo-300 ring-1 ring-indigo-100'
                         : hasAnyWork
                         ? 'bg-white border-slate-200'
+                        : hasLeaves
+                        ? 'bg-white border-sky-200/90'
                         : 'bg-slate-50/70 border-slate-200/80'
                     }`}
                   >
@@ -1212,6 +1344,8 @@ export const WeeklyOverviewView: React.FC<WeeklyOverviewViewProps> = ({
                         className={`sm:w-40 shrink-0 px-3.5 py-2.5 sm:py-3.5 border-b sm:border-b-0 sm:border-r border-slate-100 flex sm:flex-col items-center sm:items-start justify-between sm:justify-start gap-1 ${
                           hasAnyWork
                             ? 'border-l-4 border-l-indigo-500'
+                            : hasLeaves
+                            ? 'border-l-4 border-l-sky-400'
                             : 'border-l-4 border-l-slate-300'
                         }`}
                       >
@@ -1222,6 +1356,8 @@ export const WeeklyOverviewView: React.FC<WeeklyOverviewViewProps> = ({
                                 ? 'text-indigo-700'
                                 : hasAnyWork
                                 ? 'text-slate-900'
+                                : hasLeaves
+                                ? 'text-slate-700'
                                 : 'text-slate-400'
                             }`}
                           >
@@ -1243,11 +1379,27 @@ export const WeeklyOverviewView: React.FC<WeeklyOverviewViewProps> = ({
 
                       {/* Right Work Items */}
                       <div className="flex-1 p-3 sm:p-3.5 space-y-2">
-                        {!hasAnyWork ? (
+                        {hasLeaves && (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {dayLeaves.map((lv) => {
+                              const meta = LEAVE_TYPE_META[lv.leave_type] || LEAVE_TYPE_META.other;
+                              return (
+                                <span
+                                  key={`rleave-${day.date}-${lv.id}`}
+                                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs font-semibold ${meta.badgeClass}`}
+                                >
+                                  <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${meta.dotClass}`} />
+                                  <span>{formatLeaveBadgeText(lv)}</span>
+                                </span>
+                              );
+                            })}
+                          </div>
+                        )}
+                        {!hasAnyWork && !hasLeaves ? (
                           <p className="text-xs text-slate-400 py-1">
                             — ไม่มีรายการบันทึกงานในวันนี้ —
                           </p>
-                        ) : (
+                        ) : hasAnyWork ? (
                           <>
                             {displayItems.map((item) => {
                               const isHidden = hiddenIds.has(item.id);
@@ -1355,7 +1507,7 @@ export const WeeklyOverviewView: React.FC<WeeklyOverviewViewProps> = ({
                               </div>
                             )}
                           </>
-                        )}
+                        ) : null}
                       </div>
                     </div>
                   </div>

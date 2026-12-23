@@ -461,6 +461,7 @@ export async function getWeeklyOverview(
       is_weekend: isWeekendIso(iso),
       exact_items: [],
       span_items: [],
+      leaves: [],
     });
   }
 
@@ -497,6 +498,23 @@ export async function getWeeklyOverview(
     if (item.work_date >= mondayIso && item.work_date <= weekEnd) {
       weekItems.push(enriched);
     }
+  }
+
+  let weekLeaves = [];
+  try {
+    weekLeaves = await listLeaves(uid, {
+      start_date: mondayIso,
+      end_date: sundayIso,
+      limit: 100,
+    });
+    for (const lv of weekLeaves) {
+      const bucket = fullDaysMap.get(lv.leave_date);
+      if (bucket) {
+        bucket.leaves.push(lv);
+      }
+    }
+  } catch {
+    weekLeaves = [];
   }
 
   const sundayBucket = fullDaysMap.get(sundayIso);
@@ -606,6 +624,7 @@ export async function getWeeklyOverview(
     by_project: byProject,
     days: visibleDays,
     items: weekItems,
+    leaves: weekLeaves.filter((l) => l.leave_date <= weekEnd),
     weekly_digest: weeklyDigest,
     polished_report: polishedReport,
   };

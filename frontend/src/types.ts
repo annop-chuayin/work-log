@@ -310,6 +310,7 @@ export interface WeeklyOverviewResponse {
   by_project: WeeklyProjectBreakdown[];
   days: CalendarDayBucket[];
   items: CalendarWorkItem[];
+  leaves?: UserLeaveItem[];
   weekly_digest: WeeklyDigestRecord | null;
   polished_report: WeeklyPolishedReport | null;
 }

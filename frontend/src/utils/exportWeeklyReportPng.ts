@@ -1,6 +1,7 @@
 import type {
   CalendarWorkItem,
   PolishedBullet,
+  UserLeaveItem,
   WeeklyOverviewResponse,
   WeeklyPolishedReport,
 } from '../types';
@@ -13,6 +14,7 @@ export interface ExportWeeklyReportOptions {
   includeDigestInImage: boolean;
   projectFilterName?: string | null;
   polishedReport?: WeeklyPolishedReport | null;
+  showLeaves?: boolean;
 }
 
 const THAI_DAYS_FULL = [
@@ -43,6 +45,58 @@ const THAI_MONTHS_SHORT = [
 ];
 
 const COMPACT_DAY_LIMIT = 4;
+
+const LEAVE_CANVAS_STYLES: Record<
+  string,
+  { label: string; bg: string; border: string; text: string; dot: string }
+> = {
+  annual: {
+    label: 'ลาพักร้อน',
+    bg: '#F0F9FF',
+    border: '#BAE6FD',
+    text: '#0369A1',
+    dot: '#0EA5E9',
+  },
+  sick: {
+    label: 'ลาป่วย',
+    bg: '#FFF1F2',
+    border: '#FECDD3',
+    text: '#BE123C',
+    dot: '#F43F5E',
+  },
+  personal: {
+    label: 'ลากิจ',
+    bg: '#FFFBEB',
+    border: '#FDE68A',
+    text: '#B45309',
+    dot: '#F59E0B',
+  },
+  wfh: {
+    label: 'WFH / นอกสถานที่',
+    bg: '#F5F3FF',
+    border: '#DDD6FE',
+    text: '#6D28D9',
+    dot: '#8B5CF6',
+  },
+  other: {
+    label: 'ลาอื่นๆ',
+    bg: '#F1F5F9',
+    border: '#CBD5E1',
+    text: '#334155',
+    dot: '#64748B',
+  },
+};
+
+function formatLeaveCanvasLabel(lv: UserLeaveItem): string {
+  const style = LEAVE_CANVAS_STYLES[lv.leave_type] || LEAVE_CANVAS_STYLES.other;
+  let scope = 'ทั้งวัน';
+  if (lv.scope === 'morning') scope = 'ครึ่งเช้า';
+  else if (lv.scope === 'afternoon') scope = 'ครึ่งบ่าย';
+  else if (lv.scope === 'hourly' && lv.start_time && lv.end_time) {
+    scope = `${lv.start_time}–${lv.end_time}`;
+  }
+  return `${style.label} · ${scope}`;
+}
 const FONT_FAMILY =
   '"Bai Jamjuree", "Inter", "Sukhumvit Set", "Thonburi", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
 
@@ -265,6 +319,7 @@ export async function exportWeeklyReportPng(options: ExportWeeklyReportOptions):
     includeDigestInImage,
     projectFilterName,
     polishedReport,
+    showLeaves = true,
   } = options;
   const isPolished = Boolean(polishedReport);
   const polishedByDate = new Map<string, PolishedBullet[]>();
@@ -310,6 +365,7 @@ export async function exportWeeklyReportPng(options: ExportWeeklyReportOptions):
       collapsedCount: compactInfo.collapsedCount,
       collapsedProjects: compactInfo.collapsedProjects,
       spanVisible,
+      leaves: showLeaves ? day.leaves || [] : [],
     };
   });
 
@@ -421,10 +477,42 @@ export async function exportWeeklyReportPng(options: ExportWeeklyReportOptions):
     const hasSpans = spanLabels.length > 0;
     const hasCollapsed = !isPolished && day.collapsedCount > 0;
 
+    // Pre-measure leave pills wrapping rows (type + scope/time only, never note)
+    interface MeasuredLeavePill {
+      label: string;
+      width: number;
+      style: { label: string; bg: string; border: string; text: string; dot: string };
+    }
+    const leaveRows: MeasuredLeavePill[][] = [];
+    if (day.leaves.length > 0) {
+      mctx.font = `600 13px ${FONT_FAMILY}`;
+      const maxLeaveRowW = RIGHT_COL_W - 16;
+      let curRow: MeasuredLeavePill[] = [];
+      let curRowW = 0;
+      for (const lv of day.leaves) {
+        const style = LEAVE_CANVAS_STYLES[lv.leave_type] || LEAVE_CANVAS_STYLES.other;
+        const label = formatLeaveCanvasLabel(lv);
+        const pillW = Math.min(maxLeaveRowW, Math.ceil(mctx.measureText(label).width) + 34);
+        if (curRow.length > 0 && curRowW + 8 + pillW > maxLeaveRowW) {
+          leaveRows.push(curRow);
+          curRow = [];
+          curRowW = 0;
+        }
+        curRow.push({ label, width: pillW, style });
+        curRowW += (curRow.length > 1 ? 8 : 0) + pillW;
+      }
+      if (curRow.length > 0) leaveRows.push(curRow);
+    }
+    const hasLeaves = leaveRows.length > 0;
+    const leaveBlockH = hasLeaves ? leaveRows.length * 32 : 0;
+
     let rightHeight = 0;
-    if (!hasItems && !hasSpans) {
+    if (!hasItems && !hasSpans && !hasLeaves) {
       rightHeight = 46;
+    } else if (!hasItems && !hasSpans && hasLeaves) {
+      rightHeight = Math.max(46, leaveBlockH + 4);
     } else {
+      if (hasLeaves) rightHeight += leaveBlockH + 6;
       rightHeight += measuredItems.reduce((sum, m) => sum + m.height + 8, 0);
       if (hasCollapsed) rightHeight += 30;
       if (hasSpans) rightHeight += 28;
@@ -435,6 +523,7 @@ export async function exportWeeklyReportPng(options: ExportWeeklyReportOptions):
       ...day,
       measuredItems,
       spanLabels,
+      leaveRows,
       cardHeight,
     };
   });
@@ -625,12 +714,13 @@ export async function exportWeeklyReportPng(options: ExportWeeklyReportOptions):
     const dayFull = THAI_DAYS_FULL[dt.getDay()];
     const dayDateShort = formatThaiShortDate(day.date);
     const hasWork = day.measuredItems.length > 0 || day.spanLabels.length > 0;
+    const hasLeaves = day.leaveRows.length > 0;
 
     // Row Card
     roundRectPath(ctx, PAD_X, curY, CONTENT_W, day.cardHeight, 14);
-    ctx.fillStyle = hasWork ? '#FFFFFF' : '#F8FAFC';
+    ctx.fillStyle = hasWork || hasLeaves ? '#FFFFFF' : '#F8FAFC';
     ctx.fill();
-    ctx.strokeStyle = hasWork ? '#E2E8F0' : '#E2E8F0';
+    ctx.strokeStyle = hasWork ? '#E2E8F0' : hasLeaves ? '#BAE6FD' : '#E2E8F0';
     ctx.lineWidth = 1;
     ctx.stroke();
 
@@ -638,13 +728,13 @@ export async function exportWeeklyReportPng(options: ExportWeeklyReportOptions):
     ctx.save();
     roundRectPath(ctx, PAD_X, curY, CONTENT_W, day.cardHeight, 14);
     ctx.clip();
-    ctx.fillStyle = hasWork ? '#4F46E5' : '#CBD5E1';
+    ctx.fillStyle = hasWork ? '#4F46E5' : hasLeaves ? '#0EA5E9' : '#CBD5E1';
     ctx.fillRect(PAD_X, curY, 5, day.cardHeight);
     ctx.restore();
 
     // Left Column: Day Name + Date + Count
     const leftX = PAD_X + 22;
-    ctx.fillStyle = hasWork ? '#1E293B' : '#94A3B8';
+    ctx.fillStyle = hasWork ? '#1E293B' : hasLeaves ? '#334155' : '#94A3B8';
     ctx.font = `700 16px ${FONT_FAMILY}`;
     ctx.fillText(dayFull, leftX, curY + 32);
 
@@ -673,11 +763,42 @@ export async function exportWeeklyReportPng(options: ExportWeeklyReportOptions):
     const rightX = divX + 20;
     let itemY = curY + 16;
 
-    if (!hasWork) {
+    if (!hasWork && !hasLeaves) {
       ctx.fillStyle = '#94A3B8';
       ctx.font = `400 14px ${FONT_FAMILY}`;
       ctx.fillText('— ไม่มีรายการบันทึกงานในวันนี้ —', rightX, curY + day.cardHeight / 2 + 5);
     } else {
+      if (hasLeaves) {
+        let leaveY =
+          !hasWork && day.leaveRows.length === 1
+            ? curY + Math.round((day.cardHeight - 26) / 2)
+            : itemY;
+        ctx.font = `600 13px ${FONT_FAMILY}`;
+        for (const row of day.leaveRows) {
+          let lx = rightX;
+          for (const pill of row) {
+            roundRectPath(ctx, lx, leaveY, pill.width, 26, 13);
+            ctx.fillStyle = pill.style.bg;
+            ctx.fill();
+            ctx.strokeStyle = pill.style.border;
+            ctx.lineWidth = 1;
+            ctx.stroke();
+
+            ctx.beginPath();
+            ctx.arc(lx + 13, leaveY + 13, 3.5, 0, Math.PI * 2);
+            ctx.fillStyle = pill.style.dot;
+            ctx.fill();
+
+            ctx.fillStyle = pill.style.text;
+            ctx.fillText(pill.label, lx + 23, leaveY + 17.5);
+            lx += pill.width + 8;
+          }
+          leaveY += 32;
+        }
+        itemY = leaveY + (hasWork ? 6 : 0);
+      }
+
+      if (hasWork) {
       for (const m of day.measuredItems) {
         // Subtle item row card
         roundRectPath(ctx, rightX, itemY, RIGHT_COL_W - 16, m.height, 10);
@@ -779,6 +900,7 @@ export async function exportWeeklyReportPng(options: ExportWeeklyReportOptions):
         const fullSpanLine = `↳ ดำเนินการต่อเนื่อง: ${spanSummary}${extraSpan}`;
         const clippedSpan = clipTextToWidth(ctx, fullSpanLine, RIGHT_COL_W - 24);
         ctx.fillText(clippedSpan, rightX + 8, itemY + 16);
+      }
       }
     }
 
