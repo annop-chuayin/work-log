@@ -5,9 +5,13 @@ import { startAutoSyncScheduler } from './services/autoSyncScheduler.js';
 async function start() {
   validateEnv();
   const app = await buildApp();
+  let stopAutoSync = null;
+  app.addHook('onClose', async () => {
+    stopAutoSync?.();
+  });
   await app.listen({ port: env.port, host: '0.0.0.0' });
   console.log(`Worklog Hub listening on http://0.0.0.0:${env.port} (${env.nodeEnv})`);
-  startAutoSyncScheduler(app);
+  stopAutoSync = startAutoSyncScheduler().stop;
 }
 
 start().catch((err) => {

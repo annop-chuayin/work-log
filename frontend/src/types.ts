@@ -110,8 +110,27 @@ export interface AiSummarizeResponse {
   usage?: AiUsageMeta | null;
 }
 
+export type LeaveType = 'annual' | 'sick' | 'personal' | 'wfh' | 'other';
+export type LeaveScope = 'full_day' | 'morning' | 'afternoon' | 'hourly';
+
+export interface UserLeaveItem {
+  id: number;
+  user_id: number;
+  leave_date: string;
+  leave_type: LeaveType;
+  scope: LeaveScope;
+  start_time: string;
+  end_time: string;
+  note: string | null;
+  source: 'chat' | 'manual' | 'humansoft';
+  external_ref: string | null;
+  mute_attendance_alerts: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface AiChatResponse {
-  intent: 'QUERY' | 'LOG_WORK';
+  intent: 'QUERY' | 'LOG_WORK' | 'LOG_LEAVE' | 'CANCEL_LEAVE' | 'QUERY_LEAVE';
   answer_markdown: string;
   applied_filters?: {
     start_date: string | null;
@@ -124,6 +143,9 @@ export interface AiChatResponse {
   matched_count?: number;
   created_items?: WorkItem[];
   created_item?: WorkItem | null;
+  created_leaves?: UserLeaveItem[];
+  deleted_leaves?: UserLeaveItem[];
+  queried_leaves?: UserLeaveItem[];
   category_created?: boolean;
   categories_created?: string[];
   usage?: AiUsageMeta | null;
@@ -209,6 +231,7 @@ export interface CalendarDayBucket {
   is_weekend: boolean;
   exact_items: CalendarWorkItem[];
   span_items: CalendarWorkItem[];
+  leaves?: UserLeaveItem[];
 }
 
 export interface WorkCalendarResponse {
@@ -219,6 +242,7 @@ export interface WorkCalendarResponse {
   max_span_days: number;
   days: CalendarDayBucket[];
   items: CalendarWorkItem[];
+  leaves?: UserLeaveItem[];
 }
 
 export interface WeeklyDigestRecord {

@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Bot, CheckCircle2, Edit3, Loader2, Send, Sparkles, Trash2 } from 'lucide-react';
+import { ArrowLeft, Bot, CalendarOff, CheckCircle2, Edit3, Loader2, Send, Sparkles, Trash2 } from 'lucide-react';
 import { api } from '../api/client';
-import type { AiChatResponse, WorkItem } from '../types';
+import type { AiChatResponse, LeaveScope, LeaveType, WorkItem } from '../types';
 import { AiUsageBadge } from './AiUsageBadge';
 
 interface ChatMessage {
@@ -13,10 +13,25 @@ interface ChatMessage {
   created_at?: string;
 }
 
+const LEAVE_TYPE_TH: Record<LeaveType, string> = {
+  annual: 'ลาพักร้อน',
+  sick: 'ลาป่วย',
+  personal: 'ลากิจ',
+  wfh: 'WFH / นอกสถานที่',
+  other: 'ลาอื่นๆ',
+};
+
+const LEAVE_SCOPE_TH: Record<LeaveScope, string> = {
+  full_day: 'ทั้งวัน',
+  morning: 'ครึ่งเช้า',
+  afternoon: 'ครึ่งบ่าย',
+  hourly: 'รายชั่วโมง',
+};
+
 const WELCOME_MESSAGE: ChatMessage = {
   id: 'welcome',
   role: 'assistant',
-  text: 'พิมพ์บอกงานที่ทำวันนี้เพื่อบันทึกทันที (รองรับหลายงานในข้อความเดียว) หรือพิมพ์ถามสรุปย้อนหลัง เช่น "สรุปงาน SCMS ย้อนหลัง 3 เดือน" ได้เลยครับ',
+  text: 'พิมพ์บอกงานที่ทำวันนี้เพื่อบันทึกทันที, พิมพ์แจ้งลางานลงปฏิทิน (เช่น "พรุ่งนี้ลากิจครึ่งบ่าย" หรือ "ศุกร์นี้ลา 15:00-17:00") หรือถามสรุปย้อนหลังได้เลยครับ',
 };
 
 function formatChatTime(iso?: string) {
@@ -50,6 +65,7 @@ export const AiChatPanel: React.FC<AiChatPanelProps> = ({
   const [sending, setSending] = useState(false);
   const [loadingHistory, setLoadingHistory] = useState(true);
   const [deletedIds, setDeletedIds] = useState<Set<number>>(new Set());
+  const [deletedLeaveIds, setDeletedLeaveIds] = useState<Set<number>>(new Set());
   const [messages, setMessages] = useState<ChatMessage[]>([WELCOME_MESSAGE]);
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
@@ -145,6 +161,11 @@ export const AiChatPanel: React.FC<AiChatPanelProps> = ({
   const handleUndo = async (itemId: number) => {
     await onUndoDeleteItem(itemId);
     setDeletedIds((prev) => new Set(prev).add(itemId));
+  };
+
+  const handleUndoLeave = async (leaveId: number) => {
+    await api.deleteLeave(leaveId);
+    setDeletedLeaveIds((prev) => new Set(prev).add(leaveId));
   };
 
   return (
@@ -300,6 +321,58 @@ export const AiChatPanel: React.FC<AiChatPanelProps> = ({
                 })}
               </div>
             )}
+
+            {m.data?.intent === 'LOG_LEAVE' && m.data.created_leaves && m.data.created_leaves.length > 0 && (
+              <div className="mt-2 space-y-2 w-full max-w-[95%]">
+                {m.data.created_leaves.map((lv) => {
+                  const isUndone = deletedLeaveIds.has(lv.id);
+                  return (
+                    <div
+                      key={`lv-${lv.id}`}
+                      className={`rounded-xl border p-3 text-xs ${
+                        isUndone
+                          ? 'bg-slate-50 border-slate-200 opacity-60'
+                          : 'bg-amber-50/70 border-amber-200'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <CalendarOff className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                            <span className="font-mono text-slate-700 font-medium">{lv.leave_date}</span>
+                            <span className="px-1.5 py-0.5 rounded bg-white border border-amber-200 text-amber-800 font-medium">
+                              {LEAVE_TYPE_TH[lv.leave_type] || lv.leave_type}
+                            </span>
+                            <span className="px-1.5 py-0.5 rounded bg-amber-100/80 text-amber-900 font-medium">
+                              {lv.scope === 'hourly'
+                                ? `${lv.start_time}–${lv.end_time}`
+                                : `${LEAVE_SCOPE_TH[lv.scope] || lv.scope} (${lv.start_time}–${lv.end_time})`}
+                            </span>
+                          </div>
+                          {lv.note && <p className="text-slate-600">{lv.note}</p>}
+                          <p className="text-[10px] text-amber-700/80">
+                            แสดงบนปฏิทินงาน • ไม่นับรวมในสถิติผลงาน
+                          </p>
+                        </div>
+
+                        {!isUndone ? (
+                          <button
+                            type="button"
+                            onClick={() => handleUndoLeave(lv.id)}
+                            title="ยกเลิก / ลบวันลานี้"
+                            className="p-1 rounded bg-white border border-slate-200 text-slate-600 hover:text-rose-600 shrink-0"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        ) : (
+                          <span className="text-[11px] text-slate-500 shrink-0">ยกเลิกแล้ว</span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         ))}
 
@@ -315,6 +388,7 @@ export const AiChatPanel: React.FC<AiChatPanelProps> = ({
             <div className="flex flex-wrap gap-1.5">
               {[
                 { label: '+ บันทึกงานวันนี้', text: 'วันนี้ทำ ' },
+                { label: '+ แจ้งลางาน', text: 'พรุ่งนี้ลา' },
                 { label: 'สรุปงานสัปดาห์นี้', text: 'สรุปงานสัปดาห์นี้ให้หน่อย' },
                 { label: 'สรุปงานเดือนนี้แยกโปรเจกต์', text: 'สรุปงานเดือนนี้แยกตามโปรเจกต์' },
               ].map((chip) => (

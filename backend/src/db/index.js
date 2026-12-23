@@ -319,6 +319,23 @@ export async function initDatabase(connectionString = env.databaseUrl, options =
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
     CREATE INDEX IF NOT EXISTS idx_daily_log_notes_user_date ON daily_log_notes(user_id, log_date);
+
+    CREATE TABLE IF NOT EXISTS user_leaves (
+      id SERIAL PRIMARY KEY,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      leave_date VARCHAR(10) NOT NULL,
+      leave_type VARCHAR(24) NOT NULL DEFAULT 'personal',
+      scope VARCHAR(24) NOT NULL DEFAULT 'full_day',
+      start_time VARCHAR(5) NOT NULL DEFAULT '08:00',
+      end_time VARCHAR(5) NOT NULL DEFAULT '17:00',
+      note TEXT,
+      source VARCHAR(24) NOT NULL DEFAULT 'chat',
+      external_ref TEXT,
+      mute_attendance_alerts BOOLEAN NOT NULL DEFAULT TRUE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS idx_user_leaves_user_date ON user_leaves(user_id, leave_date);
   `);
 
   // Bootstrap initial admin user if users table is empty

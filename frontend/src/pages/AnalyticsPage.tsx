@@ -136,6 +136,11 @@ export const AnalyticsPage: React.FC = () => {
     await Promise.all([loadCalendar(), loadWeekly()]);
   };
 
+  const handleDeleteLeave = async (leaveId: number) => {
+    await api.deleteLeave(leaveId);
+    await loadCalendar();
+  };
+
   const kpis = overview?.kpis;
   const gitPct =
     kpis && kpis.total_items > 0 ? Math.round((kpis.git_count / kpis.total_items) * 100) : 0;
@@ -310,6 +315,7 @@ export const AnalyticsPage: React.FC = () => {
             onToggleAutoSpan={setAutoSpan}
             onSelectDate={setSelectedDate}
             onUpdateStartedDate={handleUpdateStartedDate}
+            onDeleteLeave={handleDeleteLeave}
           />
         )}
       </div>

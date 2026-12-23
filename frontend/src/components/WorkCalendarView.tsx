@@ -1,15 +1,63 @@
 import React, { useMemo, useState } from 'react';
 import {
   Calendar as CalendarIcon,
+  CalendarOff,
   ChevronLeft,
   ChevronRight,
   GitCommit,
   PenLine,
   Sparkles,
+  Trash2,
   Check,
   X,
 } from 'lucide-react';
-import type { CalendarDayBucket, CalendarWorkItem, WorkCalendarResponse } from '../types';
+import type {
+  CalendarDayBucket,
+  CalendarWorkItem,
+  LeaveScope,
+  LeaveType,
+  WorkCalendarResponse,
+} from '../types';
+
+const LEAVE_STYLE: Record<LeaveType, { label: string; short: string; pill: string; badge: string }> = {
+  annual: {
+    label: 'ลาพักร้อน',
+    short: 'พักร้อน',
+    pill: 'bg-sky-50 border border-sky-200 text-sky-800',
+    badge: 'bg-sky-100 text-sky-800',
+  },
+  sick: {
+    label: 'ลาป่วย',
+    short: 'ลาป่วย',
+    pill: 'bg-rose-50 border border-rose-200 text-rose-800',
+    badge: 'bg-rose-100 text-rose-800',
+  },
+  personal: {
+    label: 'ลากิจ',
+    short: 'ลากิจ',
+    pill: 'bg-amber-50 border border-amber-200 text-amber-800',
+    badge: 'bg-amber-100 text-amber-900',
+  },
+  wfh: {
+    label: 'WFH / นอกสถานที่',
+    short: 'WFH',
+    pill: 'bg-violet-50 border border-violet-200 text-violet-800',
+    badge: 'bg-violet-100 text-violet-800',
+  },
+  other: {
+    label: 'ลาอื่นๆ',
+    short: 'ลา',
+    pill: 'bg-slate-100 border border-slate-300 text-slate-700',
+    badge: 'bg-slate-200 text-slate-800',
+  },
+};
+
+const LEAVE_SCOPE_SHORT: Record<LeaveScope, string> = {
+  full_day: 'ทั้งวัน',
+  morning: 'เช้า',
+  afternoon: 'บ่าย',
+  hourly: 'ชม.',
+};
 
 interface WorkCalendarViewProps {
   calendar: WorkCalendarResponse | null;
@@ -21,6 +69,7 @@ interface WorkCalendarViewProps {
   onToggleAutoSpan: (enabled: boolean) => void;
   onSelectDate: (date: string) => void;
   onUpdateStartedDate: (itemId: number, startedDate: string | null) => Promise<void>;
+  onDeleteLeave?: (leaveId: number) => Promise<void>;
 }
 
 const WEEKDAYS = ['อา.', 'จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.'];
@@ -65,8 +114,10 @@ export const WorkCalendarView: React.FC<WorkCalendarViewProps> = ({
   onToggleAutoSpan,
   onSelectDate,
   onUpdateStartedDate,
+  onDeleteLeave,
 }) => {
   const [editingStartId, setEditingStartId] = useState<number | null>(null);
+  const [deletingLeaveId, setDeletingLeaveId] = useState<number | null>(null);
   const [draftStartDate, setDraftStartDate] = useState('');
   const [savingStart, setSavingStart] = useState(false);
 
@@ -107,7 +158,7 @@ export const WorkCalendarView: React.FC<WorkCalendarViewProps> = ({
               ปฏิทินการทำงาน — {formatThaiMonthHeader(month)}
             </h2>
             <p className="text-xs text-slate-500">
-              แถบทึบ = วันทำงาน/Commit จริง &bull; แถบเส้นประ = ช่วงที่กำลังทำต่อเนื่อง (ระบุเองหรือคาดการณ์)
+              แถบทึบ = วันทำงาน/Commit จริง &bull; แถบเส้นประ = งานต่อเนื่อง &bull; ป้ายสีอ่อน = วันลา/WFH
             </p>
           </div>
         </div>
@@ -215,6 +266,22 @@ export const WorkCalendarView: React.FC<WorkCalendarViewProps> = ({
                   </div>
 
                   <div className="space-y-1 w-full overflow-hidden">
+                    {(day.leaves || []).slice(0, 2).map((lv) => {
+                      const st = LEAVE_STYLE[lv.leave_type] || LEAVE_STYLE.other;
+                      const scopeText =
+                        lv.scope === 'hourly'
+                          ? `${lv.start_time}-${lv.end_time}`
+                          : LEAVE_SCOPE_SHORT[lv.scope] || lv.scope;
+                      return (
+                        <div
+                          key={`cal-lv-${lv.id}`}
+                          title={`${st.label} (${lv.start_time}–${lv.end_time})${lv.note ? ` — ${lv.note}` : ''}`}
+                          className={`truncate rounded px-1.5 py-0.5 text-[10px] leading-tight font-medium ${st.pill}`}
+                        >
+                          {st.short} · {scopeText}
+                        </div>
+                      );
+                    })}
                     {visible.map(({ it, isExact }) => {
                       const color = it.project_color || '#4F46E5';
                       const isEstimated = !isExact && it.span_mode === 'estimated';
@@ -265,6 +332,56 @@ export const WorkCalendarView: React.FC<WorkCalendarViewProps> = ({
                   {activeDayBucket.span_items.length}
                 </span>
               </div>
+
+              {activeDayBucket.leaves && activeDayBucket.leaves.length > 0 && (
+                <div className="space-y-2">
+                  {activeDayBucket.leaves.map((lv) => {
+                    const st = LEAVE_STYLE[lv.leave_type] || LEAVE_STYLE.other;
+                    return (
+                      <div
+                        key={`detail-lv-${lv.id}`}
+                        className={`rounded-lg p-3 flex flex-wrap items-start justify-between gap-2 ${st.pill}`}
+                      >
+                        <div className="space-y-1 min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                            <CalendarOff className="w-3.5 h-3.5 shrink-0" />
+                            <span className={`px-2 py-0.5 rounded-full font-semibold ${st.badge}`}>
+                              {st.label}
+                            </span>
+                            <span className="font-mono font-medium">
+                              {lv.start_time}–{lv.end_time}
+                            </span>
+                            <span className="opacity-80">
+                              ({LEAVE_SCOPE_SHORT[lv.scope] || lv.scope})
+                            </span>
+                          </div>
+                          {lv.note && <p className="text-xs opacity-90">{lv.note}</p>}
+                        </div>
+                        {onDeleteLeave && (
+                          <button
+                            type="button"
+                            disabled={deletingLeaveId === lv.id}
+                            onClick={async () => {
+                              if (!window.confirm('ต้องการลบรายการวันลานี้ใช่หรือไม่?')) return;
+                              setDeletingLeaveId(lv.id);
+                              try {
+                                await onDeleteLeave(lv.id);
+                              } finally {
+                                setDeletingLeaveId(null);
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white/80 hover:bg-white border border-current/20 text-xs font-medium shrink-0"
+                            title="ลบวันลานี้"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            ลบ
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
 
               {activeDayBucket.exact_items.length === 0 && activeDayBucket.span_items.length === 0 ? (
                 <p className="text-xs text-slate-500">ไม่มีรายการงานในวันนี้</p>

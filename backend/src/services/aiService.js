@@ -5,6 +5,14 @@ import { sanitizeText } from '../utils/sanitize.js';
 import { listProjects, getProjectBySlug } from './projectService.js';
 import { listCategories } from './categoryService.js';
 import { listWorkItems, createWorkItem } from './workItemService.js';
+import {
+  LEAVE_SCOPES,
+  LEAVE_TYPES,
+  createLeave,
+  deleteLeavesByDate,
+  formatLeaveSummaryLine,
+  listLeaves,
+} from './leaveService.js';
 import { getUserGeminiClient } from './userService.js';
 import {
   buildChatQuerySystemInstruction,
@@ -153,12 +161,39 @@ export async function summarizeWorkItems(userId, params, { aiClient = null } = {
   };
 }
 
+const THAI_WEEKDAYS = ['อาทิตย์', 'จันทร์', 'อังคาร', 'พุธ', 'พฤหัสบดี', 'ศุกร์', 'เสาร์'];
+
+function buildCalendarReference(todayIso, daysAhead = 14) {
+  const base = new Date(`${todayIso}T12:00:00`);
+  if (Number.isNaN(base.getTime())) return todayIso;
+  const lines = [];
+  for (let offset = -2; offset <= daysAhead; offset += 1) {
+    const d = new Date(base.getTime() + offset * 86400000);
+    const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+      d.getDate()
+    ).padStart(2, '0')}`;
+    const wd = THAI_WEEKDAYS[d.getDay()];
+    const rel =
+      offset === 0
+        ? ' (วันนี้)'
+        : offset === 1
+          ? ' (พรุ่งนี้)'
+          : offset === 2
+            ? ' (มะรืนนี้)'
+            : offset === -1
+              ? ' (เมื่อวาน)'
+              : '';
+    lines.push(`- ${iso}: วัน${wd}${rel}`);
+  }
+  return lines.join('\n');
+}
+
 const CHAT_STEP1_SCHEMA = {
   type: Type.OBJECT,
   properties: {
     intent: {
       type: Type.STRING,
-      enum: ['QUERY', 'LOG_WORK'],
+      enum: ['QUERY', 'LOG_WORK', 'LOG_LEAVE', 'CANCEL_LEAVE', 'QUERY_LEAVE'],
     },
     query_filters: {
       type: Type.OBJECT,
@@ -194,6 +229,34 @@ const CHAT_STEP1_SCHEMA = {
         required: ['work_date', 'category_name', 'is_new_category', 'title', 'summary', 'status'],
       },
     },
+    leave_items: {
+      type: Type.ARRAY,
+      nullable: true,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          leave_date: { type: Type.STRING },
+          leave_type: { type: Type.STRING, enum: LEAVE_TYPES },
+          scope: { type: Type.STRING, enum: LEAVE_SCOPES },
+          start_time: { type: Type.STRING, nullable: true },
+          end_time: { type: Type.STRING, nullable: true },
+          note: { type: Type.STRING, nullable: true },
+        },
+        required: ['leave_date', 'leave_type', 'scope'],
+      },
+    },
+    cancel_leaves: {
+      type: Type.ARRAY,
+      nullable: true,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          leave_date: { type: Type.STRING },
+          scope: { type: Type.STRING, enum: LEAVE_SCOPES, nullable: true },
+        },
+        required: ['leave_date'],
+      },
+    },
   },
   required: ['intent'],
 };
@@ -209,14 +272,34 @@ export async function handleAiChat(userId, message, { aiClient = null, today = g
     projects.map((p) => `- slug: "${p.slug}", name: "${p.name}"`).join('\n') || '(ยังไม่มีโปรเจกต์)';
   const categoryListText = categories.map((c) => `- "${c.name}"`).join('\n');
 
+  const calendarRef = buildCalendarReference(today, 14);
   const step1Prompt = `คุณคือระบบ Router และ Extractor สำหรับ Worklog Hub
 วันที่ปัจจุบันคือ: ${today}
+
+ตารางอ้างอิงวันในปฏิทิน (ใช้แปลงคำว่า พรุ่งนี้ / มะรืน / วันศุกร์นี้ / จันทร์หน้า ให้แม่นยำ):
+${calendarRef}
 
 รายชื่อโปรเจกต์ที่มีในระบบ:
 ${projectListText}
 
 รายชื่อหัวข้องาน (categories) ที่มีอยู่แล้วในระบบ:
 ${categoryListText}
+
+กฎสำคัญมากสำหรับ intent = "LOG_LEAVE" (เมื่อผู้ใช้แจ้งลางาน / ขอลา / WFH / ออกไปธุระ):
+1. เลือก leave_type ให้ตรงที่สุด: "annual" (ลาพักร้อน), "sick" (ลาป่วย/หาหมอ), "personal" (ลากิจ/ธุระส่วนตัว), "wfh" (WFH/ทำงานที่บ้าน/ออกนอกสถานที่), "other" (อื่นๆ)
+2. เลือก scope และช่วงเวลา (HH:MM):
+   - "full_day": ทั้งวัน (start_time="08:00", end_time="17:00")
+   - "morning": ครึ่งเช้า (start_time="08:00", end_time="12:00")
+   - "afternoon": ครึ่งบ่าย (start_time="13:00", end_time="17:00")
+   - "hourly": ลาเป็นชั่วโมง เช่น "15:00-17:00" หรือ "บ่าย 3 ถึง 5 โมง" (ระบุ start_time และ end_time เป็น HH:MM)
+3. หากลาหลายวันติดกัน (เช่น 25-26 ธ.ค.) ให้แตกออกเป็นวันละ 1 object ใน leave_items
+4. ใส่เหตุผลหรือหมายเหตุสั้นๆ ใน note (ถ้ามี)
+
+กฎสำหรับ intent = "CANCEL_LEAVE" (เมื่อผู้ใช้ขอยกเลิก/ลบวันลาที่บันทึกไว้):
+1. ระบุวันที่ต้องการยกเลิกใน cancel_leaves (YYYY-MM-DD) และใส่ scope เฉพาะเมื่อผู้ใช้ระบุชัดเจน (เช่น ยกเลิกลาครึ่งบ่าย) หากไม่ระบุให้ scope เป็น null เพื่อยกเลิกวันลาทั้งหมดของวันนั้น
+
+กฎสำหรับ intent = "QUERY_LEAVE" (เมื่อผู้ใช้ถามดูประวัติวันลา เช่น เดือนนี้ลาไปกี่วัน / ลาวันไหนบ้าง):
+1. แปลงช่วงเวลาที่ถามเป็น query_filters.start_date และ query_filters.end_date (YYYY-MM-DD)
 
 กฎสำคัญมากสำหรับ intent = "LOG_WORK":
 1. หากข้อความของผู้ใช้มีหลายงาน ให้แยกออกมาเป็นหลาย object ใน log_items
@@ -261,6 +344,101 @@ ${sanitizeText(message)}
     const err = new Error('AI returned invalid structured output.');
     err.statusCode = 502;
     throw err;
+  }
+
+  if (parsed.intent === 'LOG_LEAVE') {
+    const rawLeaves = Array.isArray(parsed.leave_items) ? parsed.leave_items : [];
+    if (rawLeaves.length === 0) {
+      return {
+        intent: 'LOG_LEAVE',
+        created_leaves: [],
+        answer_markdown:
+          'ยังไม่พบวันที่หรือช่วงเวลาที่ต้องการลาครับ ลองระบุสั้นๆ เช่น "พรุ่งนี้ลาพักร้อนทั้งวัน" หรือ "วันนี้ลากิจครึ่งบ่าย" ได้เลย',
+        usage: aggregateUsageSummaries([step1Usage]),
+      };
+    }
+
+    const createdLeaves = [];
+    for (const entry of rawLeaves) {
+      const leaveDate = /^\d{4}-\d{2}-\d{2}$/.test(entry.leave_date || '')
+        ? entry.leave_date
+        : today;
+      const { leave } = await createLeave(userId, {
+        leave_date: leaveDate,
+        leave_type: entry.leave_type || 'personal',
+        scope: entry.scope || 'full_day',
+        start_time: entry.start_time || null,
+        end_time: entry.end_time || null,
+        note: entry.note || null,
+        source: 'chat',
+        mute_attendance_alerts: true,
+      });
+      createdLeaves.push(leave);
+    }
+
+    const lines = createdLeaves.map((lv, idx) => `${idx + 1}. ${formatLeaveSummaryLine(lv)}`);
+    return {
+      intent: 'LOG_LEAVE',
+      created_leaves: createdLeaves,
+      answer_markdown: `บันทึกวันลาลงปฏิทินเรียบร้อยแล้ว ${createdLeaves.length} รายการ (ไม่นับรวมในสถิติงาน):\n${lines.join('\n')}`,
+      usage: aggregateUsageSummaries([step1Usage]),
+    };
+  }
+
+  if (parsed.intent === 'CANCEL_LEAVE') {
+    const targets = Array.isArray(parsed.cancel_leaves) ? parsed.cancel_leaves : [];
+    const deletedLeaves = [];
+    for (const t of targets) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(t.leave_date || '')) continue;
+      const removed = await deleteLeavesByDate(userId, t.leave_date, {
+        scope: t.scope || null,
+      });
+      deletedLeaves.push(...removed);
+    }
+
+    if (deletedLeaves.length === 0) {
+      return {
+        intent: 'CANCEL_LEAVE',
+        deleted_leaves: [],
+        answer_markdown: 'ไม่พบรายการวันลาในวันที่ระบุครับ',
+        usage: aggregateUsageSummaries([step1Usage]),
+      };
+    }
+
+    const lines = deletedLeaves.map((lv, idx) => `${idx + 1}. ${formatLeaveSummaryLine(lv)}`);
+    return {
+      intent: 'CANCEL_LEAVE',
+      deleted_leaves: deletedLeaves,
+      answer_markdown: `ยกเลิกวันลาเรียบร้อยแล้ว ${deletedLeaves.length} รายการ:\n${lines.join('\n')}`,
+      usage: aggregateUsageSummaries([step1Usage]),
+    };
+  }
+
+  if (parsed.intent === 'QUERY_LEAVE') {
+    const startDate = parsed.query_filters?.start_date || `${today.slice(0, 7)}-01`;
+    const endDate = parsed.query_filters?.end_date || null;
+    const leaves = await listLeaves(userId, {
+      start_date: startDate,
+      end_date: endDate,
+      limit: 100,
+    });
+
+    if (leaves.length === 0) {
+      return {
+        intent: 'QUERY_LEAVE',
+        queried_leaves: [],
+        answer_markdown: `ไม่พบรายการวันลาในช่วง ${startDate}${endDate ? ` ถึง ${endDate}` : ' เป็นต้นไป'} ครับ`,
+        usage: aggregateUsageSummaries([step1Usage]),
+      };
+    }
+
+    const lines = leaves.map((lv, idx) => `${idx + 1}. ${formatLeaveSummaryLine(lv)}`);
+    return {
+      intent: 'QUERY_LEAVE',
+      queried_leaves: leaves,
+      answer_markdown: `พบประวัติวันลา ${leaves.length} รายการ (${startDate}${endDate ? ` → ${endDate}` : ' เป็นต้นไป'}):\n${lines.join('\n')}`,
+      usage: aggregateUsageSummaries([step1Usage]),
+    };
   }
 
   if (parsed.intent === 'LOG_WORK') {

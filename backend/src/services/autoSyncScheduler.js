@@ -14,11 +14,11 @@ function isWithinActiveHours(now = new Date()) {
   return hour >= start || hour < end;
 }
 
-export function startAutoSyncScheduler(app) {
+export function startAutoSyncScheduler() {
   const intervalMin = Number(env.autoSyncIntervalMinutes);
   if (!Number.isFinite(intervalMin) || intervalMin <= 0) {
     console.log('[AutoSync] Disabled (AUTO_SYNC_INTERVAL_MINUTES <= 0)');
-    return;
+    return { stop: () => {} };
   }
 
   const intervalMs = Math.max(1, intervalMin) * 60 * 1000;
@@ -80,10 +80,10 @@ export function startAutoSyncScheduler(app) {
     `[AutoSync] Enabled: every ${intervalMin} min (active hours ${env.autoSyncStartHour}:00-${env.autoSyncEndHour}:00, smart ls-remote check)`
   );
 
-  if (app && typeof app.addHook === 'function') {
-    app.addHook('onClose', async () => {
+  return {
+    stop: () => {
       clearTimeout(bootTimer);
       clearInterval(timer);
-    });
-  }
+    },
+  };
 }

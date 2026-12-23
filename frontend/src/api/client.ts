@@ -17,6 +17,7 @@ import type {
   AiPolicyResponse,
   AiUsageMeta,
   UserProfile,
+  UserLeaveItem,
   UserSessionsResponse,
   UserWebhookKey,
   WorkItem,
@@ -511,4 +512,32 @@ export const api = {
       notification: AppNotification;
       push: { sent_count: number; failed_count: number; skipped?: boolean; error?: string | null };
     }>('/api/notifications/test', { method: 'POST' }),
+
+  // Leaves
+  listLeaves: (params?: { start_date?: string; end_date?: string; leave_date?: string }) => {
+    const sp = new URLSearchParams();
+    if (params?.start_date) sp.set('start_date', params.start_date);
+    if (params?.end_date) sp.set('end_date', params.end_date);
+    if (params?.leave_date) sp.set('leave_date', params.leave_date);
+    const qs = sp.toString();
+    return request<{ items: UserLeaveItem[] }>(`/api/leaves${qs ? `?${qs}` : ''}`);
+  },
+  createLeave: (payload: {
+    leave_date: string;
+    leave_type?: UserLeaveItem['leave_type'];
+    scope?: UserLeaveItem['scope'];
+    start_time?: string | null;
+    end_time?: string | null;
+    note?: string | null;
+    source?: 'chat' | 'manual' | 'humansoft';
+    mute_attendance_alerts?: boolean;
+  }) =>
+    request<UserLeaveItem>('/api/leaves', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteLeave: (id: number) =>
+    request<{ deleted: boolean }>(`/api/leaves/${id}`, {
+      method: 'DELETE',
+    }),
 };

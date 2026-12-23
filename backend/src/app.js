@@ -19,6 +19,7 @@ import { aiGatewayRoutes } from './routes/aiGateway.js';
 import { analyticsRoutes } from './routes/analytics.js';
 import { notificationRoutes } from './routes/notifications.js';
 import { webhookRoutes } from './routes/webhooks.js';
+import { leaveRoutes } from './routes/leaves.js';
 
 const PUBLIC_API_PATHS = new Set([
   '/api/health',
@@ -90,6 +91,7 @@ export async function buildApp(options = {}) {
   await fastify.register(analyticsRoutes, { aiClient: options.aiClient });
   await fastify.register(notificationRoutes);
   await fastify.register(webhookRoutes, { aiClient: options.aiClient });
+  await fastify.register(leaveRoutes);
 
   const staticDir = options.staticDir || env.staticDir;
   if (fs.existsSync(staticDir)) {

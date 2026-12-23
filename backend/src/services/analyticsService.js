@@ -1,4 +1,5 @@
 import { query, queryOne } from '../db/index.js';
+import { listLeaves } from './leaveService.js';
 
 const DEFAULT_MAX_SPAN_DAYS = 7;
 
@@ -324,6 +325,7 @@ export async function getWorkCalendar(
       is_weekend: isWeekendIso(iso),
       exact_items: [],
       span_items: [],
+      leaves: [],
     });
   }
 
@@ -358,6 +360,18 @@ export async function getWorkCalendar(
     }
   }
 
+  const monthLeaves = await listLeaves(uid, {
+    start_date: monthStart,
+    end_date: monthEnd,
+    limit: 200,
+  });
+  for (const lv of monthLeaves) {
+    const bucket = daysMap.get(lv.leave_date);
+    if (bucket) {
+      bucket.leaves.push(lv);
+    }
+  }
+
   return {
     month: targetMonth,
     month_start: monthStart,
@@ -366,6 +380,7 @@ export async function getWorkCalendar(
     max_span_days: safeCap,
     days: Array.from(daysMap.values()),
     items: calendarItems,
+    leaves: monthLeaves,
   };
 }
 
