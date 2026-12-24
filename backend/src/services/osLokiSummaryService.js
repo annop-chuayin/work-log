@@ -1,5 +1,7 @@
 import { env } from '../config/env.js';
 import { recordAiUsage } from './aiUsageService.js';
+import { resolveUserAiModels } from './aiPolicyService.js';
+import { getLokiIntegrationConfig } from './settingsService.js';
 import { getPrimaryAdminUser, getUserGeminiClient } from './userService.js';
 import {
   getBangkokDateIso,
@@ -356,17 +358,21 @@ async function generateOsLokiAiInsight(date, aiContext, { userId = null, aiClien
   }
 
   const timeoutMs = env.geminiTimeoutMs || 60000;
+  let lokiModelOverride = null;
+  if (!aiClient) {
+    try {
+      const lokiCfg = await getLokiIntegrationConfig();
+      const configured = String(lokiCfg?.ai_model || '').trim();
+      if (configured) lokiModelOverride = configured;
+    } catch {
+      lokiModelOverride = env.lokiAiModel ? String(env.lokiAiModel).trim() : null;
+    }
+  }
   const candidateModels = aiClient
-    ? [env.lokiAiModel || 'gemini-3.8-flash']
-    : Array.from(
-        new Set(
-          [
-            env.lokiAiModel || 'gemini-3.8-flash',
-            'gemini-3.6-flash',
-            'gemini-3.5-flash-lite',
-          ].filter(Boolean)
-        )
-      );
+    ? [env.lokiAiModel || 'gemini-3.5-flash-lite']
+    : await resolveUserAiModels(targetUserId, 'lite', {
+        overrideModel: lokiModelOverride,
+      });
 
   const inputText = `ข้อมูลสรุป OS Logs (journald) ประจำวัน:\n${JSON.stringify({
     date,

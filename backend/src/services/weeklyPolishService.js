@@ -4,19 +4,11 @@ import { query, queryOne } from '../db/index.js';
 import { sanitizeText } from '../utils/sanitize.js';
 import { recordAiUsage } from './aiUsageService.js';
 import { getUserGeminiClient } from './userService.js';
+import { resolveUserAiModels } from './aiPolicyService.js';
 import { extractSystemNames, TONE_INSTRUCTIONS } from './aiPrompts.js';
 import { getMondayIso, getWeeklyOverview } from './analyticsService.js';
 
-const FALLBACK_MODELS = Array.from(
-  new Set(
-    [
-      env.geminiModel,
-      'gemini-3.8-flash',
-      'gemini-3.6-flash',
-      'gemini-3.5-flash-lite',
-    ].filter(Boolean)
-  )
-);
+
 
 export function computeSelectionHash(items) {
   const sig = items
@@ -87,9 +79,10 @@ function stripMarkdownFences(text) {
 }
 
 async function generateWithFallback(userId, ai, params, timeoutMs = env.geminiTimeoutMs) {
+  const candidateModels = await resolveUserAiModels(userId, 'primary');
   let lastError = null;
-  for (let i = 0; i < FALLBACK_MODELS.length; i += 1) {
-    const model = FALLBACK_MODELS[i];
+  for (let i = 0; i < candidateModels.length; i += 1) {
+    const model = candidateModels[i];
     const started = Date.now();
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -139,7 +132,7 @@ async function generateWithFallback(userId, ai, params, timeoutMs = env.geminiTi
         msg.includes('quota') ||
         msg.includes('overloaded') ||
         msg.includes('not found');
-      if (!shouldRetry || i === FALLBACK_MODELS.length - 1) {
+      if (!shouldRetry || i === candidateModels.length - 1) {
         throw err;
       }
     }

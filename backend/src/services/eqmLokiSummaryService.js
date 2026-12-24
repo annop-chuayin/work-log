@@ -3,6 +3,8 @@ import { env } from '../config/env.js';
 import { query, queryOne } from '../db/index.js';
 import { getPrimaryAdminUser, getUserByUsername, getUserGeminiClient } from './userService.js';
 import { recordAiUsage } from './aiUsageService.js';
+import { resolveUserAiModels } from './aiPolicyService.js';
+import { getLokiIntegrationConfig } from './settingsService.js';
 //import { sendToTelegram } from './weeklyDigestService.js';
 import {
   createAppNotification,
@@ -513,18 +515,20 @@ export async function generateDailyLokiAiInsight(
     return { insight: null, modelUsed: null, usage: null };
   }
 
-  const candidateModels =
-    models && models.length > 0
-      ? models
-      : Array.from(
-          new Set(
-            [
-              env.lokiAiModel || 'gemini-3.8-flash',
-              'gemini-3.6-flash',
-              'gemini-3.5-flash-lite',
-            ].filter(Boolean)
-          )
-        );
+  let candidateModels = models && models.length > 0 ? models : null;
+  if (!candidateModels) {
+    let lokiModelOverride = null;
+    try {
+      const lokiCfg = await getLokiIntegrationConfig();
+      const configured = String(lokiCfg?.ai_model || '').trim();
+      if (configured) lokiModelOverride = configured;
+    } catch {
+      lokiModelOverride = env.lokiAiModel ? String(env.lokiAiModel).trim() : null;
+    }
+    candidateModels = await resolveUserAiModels(targetUserId, 'lite', {
+      overrideModel: lokiModelOverride,
+    });
+  }
 
   const promptContext = {
     date,
