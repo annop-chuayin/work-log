@@ -15,20 +15,30 @@ const DEFAULT_FETCH_LIMIT = 120;
 export const ALERT_ENRICHMENT_RULES = [
   {
     id: 'server_os_error_logs',
-    ruleUids: String(process.env.GRAFANA_OS_ERROR_RULE_UIDS || '')
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean),
+    ruleUidsEnvVar: 'GRAFANA_OS_ERROR_RULE_UIDS',
     alertNames: ['Server OS Error Logs'],
     baseMatchers: [{ key: 'job', op: '=', value: 'os-logs' }],
     defaultMatchers: [{ key: 'level', op: '=~', value: 'err|crit|alert|emerg' }],
     allowedLabelFilters: ['node', 'unit', 'syslog_identifier', 'level'],
+    streamLabelFilters: ['node', 'level'],
+    metadataLabelFilters: ['syslog_identifier', 'unit'],
     lookbackMinutes: 10,
     forwardMinutes: 1,
     maxEntries: DEFAULT_MAX_ENTRIES,
     fetchLimit: DEFAULT_FETCH_LIMIT,
   },
 ];
+
+function getRuleUids(rule) {
+  const fromEnv = rule?.ruleUidsEnvVar
+    ? String(process.env[rule.ruleUidsEnvVar] || '')
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+    : [];
+  const staticUids = Array.isArray(rule?.ruleUids) ? rule.ruleUids : [];
+  return [...new Set([...staticUids, ...fromEnv])];
+}
 
 export function escapeLogqlString(value) {
   return String(value ?? '')
@@ -50,7 +60,7 @@ export function extractAlertLabels(payload = {}) {
 export function findMatchingEnrichmentRule(payload = {}, labels = extractAlertLabels(payload)) {
   const ruleUid = String(labels.__alert_rule_uid__ || '').trim();
   if (ruleUid) {
-    const byUid = ALERT_ENRICHMENT_RULES.find((r) => r.ruleUids.includes(ruleUid));
+    const byUid = ALERT_ENRICHMENT_RULES.find((r) => getRuleUids(r).includes(ruleUid));
     if (byUid) return byUid;
   }
 
@@ -65,7 +75,7 @@ export function findMatchingEnrichmentRule(payload = {}, labels = extractAlertLa
   return null;
 }
 
-export function buildLogqlQuery(rule, labels = {}) {
+function buildStreamSelector(rule, labels = {}, { includeKeys, forceDefaultMatchers = false } = {}) {
   const parts = [];
   const presentKeys = new Set();
 
@@ -74,7 +84,11 @@ export function buildLogqlQuery(rule, labels = {}) {
     presentKeys.add(m.key);
   }
 
-  for (const key of rule.allowedLabelFilters || []) {
+  const keys = includeKeys || rule.allowedLabelFilters || [];
+  for (const key of keys) {
+    if (forceDefaultMatchers && (rule.defaultMatchers || []).some((m) => m.key === key)) {
+      continue;
+    }
     const rawVal = labels[key];
     if (rawVal === undefined || rawVal === null) continue;
     const escaped = escapeLogqlString(rawVal);
@@ -93,14 +107,71 @@ export function buildLogqlQuery(rule, labels = {}) {
   return `{${parts.join(', ')}}`;
 }
 
+export function buildLogqlQuery(rule, labels = {}) {
+  return buildStreamSelector(rule, labels, {
+    includeKeys: rule.allowedLabelFilters || [],
+  });
+}
+
+/**
+ * Build progressive LogQL queries from most specific (Loki 3.x structured-metadata-safe
+ * pipeline filters) to broadest core stream selector so alerts still enrich even when
+ * fields like `syslog_identifier` or `unit` are stored as structured metadata or relabeled.
+ */
+export function buildProgressiveLogqlQueries(rule, labels = {}) {
+  const queries = [];
+  const add = (q) => {
+    if (q && !queries.includes(q)) queries.push(q);
+  };
+
+  const streamKeys = rule.streamLabelFilters || rule.allowedLabelFilters || [];
+  const metaKeys = rule.metadataLabelFilters || [];
+
+  const coreSelector = buildStreamSelector(rule, labels, { includeKeys: streamKeys });
+
+  const metaPipes = [];
+  for (const key of metaKeys) {
+    const rawVal = labels[key];
+    if (rawVal === undefined || rawVal === null) continue;
+    const escaped = escapeLogqlString(rawVal);
+    if (!escaped) continue;
+    metaPipes.push({ key, expr: `${key}="${escaped}"` });
+  }
+
+  // 1. Most specific: core stream selector + all metadata pipeline filters
+  //    (works for both indexed labels and Loki 3.x structured metadata)
+  if (metaPipes.length > 0) {
+    add(`${coreSelector} | ${metaPipes.map((p) => p.expr).join(' | ')}`);
+  }
+
+  // 2. Relax secondary metadata filter (e.g., drop `unit` while keeping `syslog_identifier`)
+  if (metaPipes.length > 1) {
+    add(`${coreSelector} | ${metaPipes[0].expr}`);
+  }
+
+  // 3. Core stream selector only (e.g., {job="os-logs", node="server-docker", level="crit"})
+  add(coreSelector);
+
+  // 4. Broad default matcher fallback (e.g., level=~"err|crit|alert|emerg") if a narrow level was set
+  const broadSelector = buildStreamSelector(rule, labels, {
+    includeKeys: streamKeys,
+    forceDefaultMatchers: true,
+  });
+  add(broadSelector);
+
+  return queries;
+}
+
 export function computeQueryRangeNs(payload = {}, rule, nowMs = Date.now()) {
   const rawStartsAt = Array.isArray(payload.alerts) ? payload.alerts[0]?.startsAt : null;
   let anchorMs = nowMs;
+  let hasValidStartsAt = false;
 
   if (rawStartsAt && !String(rawStartsAt).startsWith('0001-01-01')) {
     const parsed = Date.parse(rawStartsAt);
     if (Number.isFinite(parsed) && parsed > 0) {
       anchorMs = parsed;
+      hasValidStartsAt = true;
     }
   }
 
@@ -110,6 +181,18 @@ export function computeQueryRangeNs(payload = {}, rule, nowMs = Date.now()) {
   const startMs = Math.max(0, anchorMs - lookbackMs);
   const endMs = Math.max(startMs + 60_000, Math.min(nowMs + 10_000, anchorMs + forwardMs));
 
+  return {
+    startNs: String(BigInt(Math.floor(startMs)) * 1_000_000n),
+    endNs: String(BigInt(Math.floor(endMs)) * 1_000_000n),
+    anchorMs,
+    hasValidStartsAt,
+  };
+}
+
+export function computeFallbackNowRangeNs(rule, nowMs = Date.now()) {
+  const lookbackMs = (rule.lookbackMinutes || 10) * 60_000;
+  const startMs = Math.max(0, nowMs - lookbackMs);
+  const endMs = nowMs + 10_000;
   return {
     startNs: String(BigInt(Math.floor(startMs)) * 1_000_000n),
     endNs: String(BigInt(Math.floor(endMs)) * 1_000_000n),
@@ -211,8 +294,40 @@ export function summarizeLokiStreams(streams = [], maxEntries = DEFAULT_MAX_ENTR
   };
 }
 
+async function runLokiRangeQuery({
+  baseUrl,
+  query,
+  startNs,
+  endNs,
+  limit,
+  lokiTimeoutMs,
+  fetchImpl,
+}) {
+  const url = new URL(`${baseUrl}/loki/api/v1/query_range`);
+  url.searchParams.set('query', query);
+  url.searchParams.set('start', startNs);
+  url.searchParams.set('end', endNs);
+  url.searchParams.set('limit', String(limit));
+  url.searchParams.set('direction', 'backward');
+
+  const res = await fetchImpl(url.toString(), {
+    method: 'GET',
+    signal: AbortSignal.timeout(lokiTimeoutMs),
+  });
+
+  if (res.status !== 200) {
+    return { ok: false, status: res.status, error: `HTTP ${res.status}`, results: [] };
+  }
+
+  const body = await res.json();
+  const results = Array.isArray(body?.data?.result) ? body.data.result : [];
+  return { ok: true, status: 200, error: null, results };
+}
+
 /**
  * Fetch and summarize real error logs from Loki for matching Grafana alerts.
+ * Uses progressive fallback queries (structured-metadata pipeline -> core stream selector)
+ * and a repeat-alert time window fallback when startsAt is older than lookbackMinutes.
  * Gracefully falls back without throwing if Loki is unreachable or times out.
  */
 export async function enrichGrafanaAlertWithLoki(
@@ -248,56 +363,122 @@ export async function enrichGrafanaAlertWithLoki(
     }
   }
 
-  const query = buildLogqlQuery(rule, labels);
-  const { startNs, endNs } = computeQueryRangeNs(payload, rule, nowMs);
   const baseUrl = String(effectiveUrl || '').replace(/\/+$/, '');
   if (!baseUrl) {
     return { matched: false, skippedReason: 'loki_unconfigured' };
   }
 
-  try {
-    const url = new URL(`${baseUrl}/loki/api/v1/query_range`);
-    url.searchParams.set('query', query);
-    url.searchParams.set('start', startNs);
-    url.searchParams.set('end', endNs);
-    url.searchParams.set('limit', String(rule.fetchLimit || DEFAULT_FETCH_LIMIT));
-    url.searchParams.set('direction', 'backward');
+  const queries = buildProgressiveLogqlQueries(rule, labels);
+  const primaryRange = computeQueryRangeNs(payload, rule, nowMs);
+  const lookbackMs = (rule.lookbackMinutes || 10) * 60_000;
+  const shouldTryNowWindow =
+    primaryRange.hasValidStartsAt && nowMs - primaryRange.anchorMs > lookbackMs;
 
-    const res = await fetchImpl(url.toString(), {
-      method: 'GET',
-      signal: AbortSignal.timeout(lokiTimeoutMs),
-    });
+  const windows = [
+    { name: 'startsAt', startNs: primaryRange.startNs, endNs: primaryRange.endNs },
+  ];
+  if (shouldTryNowWindow) {
+    const nowRange = computeFallbackNowRangeNs(rule, nowMs);
+    windows.push({ name: 'now', startNs: nowRange.startNs, endNs: nowRange.endNs });
+  }
 
-    if (res.status !== 200) {
-      return {
-        matched: true,
-        ruleId: rule.id,
-        ok: false,
-        query,
-        error: `HTTP ${res.status}`,
-        summaryText: '',
-      };
+  const attempts = [];
+  let anyHttp200 = false;
+  let lastError = null;
+  let lastQuery = queries[0] || '';
+
+  for (const win of windows) {
+    for (let i = 0; i < queries.length; i += 1) {
+      const query = queries[i];
+      lastQuery = query;
+      try {
+        const res = await runLokiRangeQuery({
+          baseUrl,
+          query,
+          startNs: win.startNs,
+          endNs: win.endNs,
+          limit: rule.fetchLimit || DEFAULT_FETCH_LIMIT,
+          lokiTimeoutMs,
+          fetchImpl,
+        });
+
+        if (!res.ok) {
+          attempts.push({ window: win.name, query, status: res.status, lines: 0 });
+          lastError = res.error;
+          // On HTTP 400 (e.g. older Loki rejecting structured-metadata pipeline filter),
+          // continue to the next simpler fallback query. On 5xx/auth errors, stop immediately.
+          if (res.status === 400) continue;
+          return {
+            matched: true,
+            ruleId: rule.id,
+            ok: false,
+            query,
+            attempts,
+            error: res.error,
+            summaryText: '',
+          };
+        }
+
+        anyHttp200 = true;
+        const summarized = summarizeLokiStreams(res.results, rule.maxEntries || DEFAULT_MAX_ENTRIES);
+        attempts.push({
+          window: win.name,
+          query,
+          status: 200,
+          lines: summarized.shownCount,
+        });
+
+        if (summarized.shownCount > 0) {
+          return {
+            matched: true,
+            ruleId: rule.id,
+            ok: true,
+            query,
+            windowUsed: win.name,
+            fallbackUsed: win.name !== 'startsAt' || i > 0,
+            attempts,
+            ...summarized,
+          };
+        }
+      } catch (err) {
+        const msg = err?.message || 'Loki request failed';
+        attempts.push({ window: win.name, query, status: 0, lines: 0, error: msg });
+        return {
+          matched: true,
+          ruleId: rule.id,
+          ok: false,
+          query,
+          attempts,
+          error: msg,
+          summaryText: '',
+        };
+      }
     }
+  }
 
-    const body = await res.json();
-    const results = Array.isArray(body?.data?.result) ? body.data.result : [];
-    const summarized = summarizeLokiStreams(results, rule.maxEntries || DEFAULT_MAX_ENTRIES);
-
-    return {
-      matched: true,
-      ruleId: rule.id,
-      ok: true,
-      query,
-      ...summarized,
-    };
-  } catch (err) {
+  if (!anyHttp200 && lastError) {
     return {
       matched: true,
       ruleId: rule.id,
       ok: false,
-      query,
-      error: err?.message || 'Loki request failed',
+      query: lastQuery,
+      attempts,
+      error: lastError,
       summaryText: '',
     };
   }
+
+  return {
+    matched: true,
+    ruleId: rule.id,
+    ok: true,
+    query: lastQuery,
+    windowUsed: windows[windows.length - 1]?.name || 'startsAt',
+    fallbackUsed: attempts.length > 1,
+    attempts,
+    totalRawLines: 0,
+    uniqueCount: 0,
+    shownCount: 0,
+    summaryText: '',
+  };
 }

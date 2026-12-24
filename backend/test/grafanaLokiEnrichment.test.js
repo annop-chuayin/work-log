@@ -2,6 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildLogqlQuery,
+  buildProgressiveLogqlQueries,
   computeQueryRangeNs,
   enrichGrafanaAlertWithLoki,
   escapeLogqlString,
@@ -11,13 +12,20 @@ import {
 
 describe('Grafana Loki Alert Enrichment', () => {
   it('matches alert rule by __alert_rule_uid__ or alertname and skips unrelated alerts', () => {
-    const byUid = findMatchingEnrichmentRule({
-      commonLabels: {
-        __alert_rule_uid__: 'demo-os-rule-uid',
-        alertname: 'Renamed Alert',
-      },
-    });
-    assert.equal(byUid?.id, 'server_os_error_logs');
+    const prev = process.env.GRAFANA_OS_ERROR_RULE_UIDS;
+    process.env.GRAFANA_OS_ERROR_RULE_UIDS = 'demo-os-rule-uid';
+    try {
+      const byUid = findMatchingEnrichmentRule({
+        commonLabels: {
+          __alert_rule_uid__: 'demo-os-rule-uid',
+          alertname: 'Renamed Alert',
+        },
+      });
+      assert.equal(byUid?.id, 'server_os_error_logs');
+    } finally {
+      if (prev === undefined) delete process.env.GRAFANA_OS_ERROR_RULE_UIDS;
+      else process.env.GRAFANA_OS_ERROR_RULE_UIDS = prev;
+    }
 
     const byName = findMatchingEnrichmentRule({
       commonLabels: {
@@ -57,6 +65,26 @@ describe('Grafana Loki Alert Enrichment', () => {
       level: 'err',
     });
     assert.equal(queryWithLevel, '{job="os-logs", node="server-docker", level="err"}');
+  });
+
+  it('builds progressive LogQL queries supporting Loki 3.x structured metadata and fallback selectors', () => {
+    const rule = findMatchingEnrichmentRule({
+      commonLabels: { alertname: 'Server OS Error Logs' },
+    });
+
+    const queries = buildProgressiveLogqlQueries(rule, {
+      node: 'server-docker',
+      level: 'crit',
+      syslog_identifier: 'sudo',
+      unit: 'user-session',
+    });
+
+    assert.deepEqual(queries, [
+      '{job="os-logs", node="server-docker", level="crit"} | syslog_identifier="sudo" | unit="user-session"',
+      '{job="os-logs", node="server-docker", level="crit"} | syslog_identifier="sudo"',
+      '{job="os-logs", node="server-docker", level="crit"}',
+      '{job="os-logs", node="server-docker", level=~"err|crit|alert|emerg"}',
+    ]);
   });
 
   it('computes 10-minute lookback window from startsAt', () => {
@@ -117,7 +145,6 @@ describe('Grafana Loki Alert Enrichment', () => {
     const firingPayload = {
       status: 'firing',
       commonLabels: {
-        __alert_rule_uid__: 'demo-os-rule-uid',
         alertname: 'Server OS Error Logs',
         node: 'server-docker',
         unit: 'user-session',
@@ -173,5 +200,111 @@ describe('Grafana Loki Alert Enrichment', () => {
     assert.equal(failResult.matched, true);
     assert.equal(failResult.ok, false);
     assert.equal(failResult.error, 'HTTP 503');
+  });
+
+  it('falls back to core stream selector when metadata pipeline returns empty or HTTP 400', async () => {
+    const payload = {
+      status: 'firing',
+      commonLabels: {
+        alertname: 'Server OS Error Logs',
+        node: 'server-docker',
+        level: 'crit',
+        syslog_identifier: 'sudo',
+        unit: 'user-session',
+      },
+      alerts: [{ startsAt: '2026-12-24T02:30:00.000Z' }],
+    };
+
+    const calledQueries = [];
+    const result = await enrichGrafanaAlertWithLoki(payload, {
+      lokiUrl: 'http://loki.local:3100',
+      nowMs: Date.parse('2026-12-24T02:30:30.000Z'),
+      fetchImpl: async (urlStr) => {
+        const q = new URL(urlStr).searchParams.get('query');
+        calledQueries.push(q);
+        // Simulate older Loki rejecting pipeline or returning empty until core selector
+        if (q.includes('|')) {
+          return { status: 400 };
+        }
+        return {
+          status: 200,
+          json: async () => ({
+            data: {
+              result: [
+                {
+                  stream: {
+                    node: 'server-docker',
+                    level: 'crit',
+                    syslog_identifier: 'sudo',
+                    unit: 'user-session',
+                  },
+                  values: [
+                    [
+                      String(BigInt(Date.parse('2026-12-24T02:29:31.071Z')) * 1_000_000n),
+                      'pam_unix(sudo:auth): auth could not identify password for [demo-user]',
+                    ],
+                  ],
+                },
+              ],
+            },
+          }),
+        };
+      },
+    });
+
+    assert.equal(result.ok, true);
+    assert.equal(result.fallbackUsed, true);
+    assert.equal(result.shownCount, 1);
+    assert.match(result.summaryText, /auth could not identify password/);
+    assert.equal(calledQueries.length, 3);
+    assert.equal(calledQueries[2], '{job="os-logs", node="server-docker", level="crit"}');
+  });
+
+  it('retries with recent now-window on repeat alerts when startsAt is old', async () => {
+    const payload = {
+      status: 'firing',
+      commonLabels: {
+        alertname: 'Server OS Error Logs',
+        node: 'server-docker',
+        level: 'crit',
+      },
+      alerts: [{ startsAt: '2026-12-24T00:00:00.000Z' }],
+    };
+
+    const nowMs = Date.parse('2026-12-24T03:00:00.000Z');
+    const result = await enrichGrafanaAlertWithLoki(payload, {
+      lokiUrl: 'http://loki.local:3100',
+      nowMs,
+      fetchImpl: async (urlStr) => {
+        const startNs = BigInt(new URL(urlStr).searchParams.get('start'));
+        const cutoffNs = BigInt(nowMs - 15 * 60_000) * 1_000_000n;
+        if (startNs < cutoffNs) {
+          return { status: 200, json: async () => ({ data: { result: [] } }) };
+        }
+        return {
+          status: 200,
+          json: async () => ({
+            data: {
+              result: [
+                {
+                  stream: { node: 'server-docker', level: 'crit', syslog_identifier: 'sudo' },
+                  values: [
+                    [
+                      String(BigInt(nowMs - 30_000) * 1_000_000n),
+                      'pam_unix(sudo:auth): auth could not identify password for [demo-user]',
+                    ],
+                  ],
+                },
+              ],
+            },
+          }),
+        };
+      },
+    });
+
+    assert.equal(result.ok, true);
+    assert.equal(result.windowUsed, 'now');
+    assert.equal(result.fallbackUsed, true);
+    assert.equal(result.shownCount, 1);
   });
 });

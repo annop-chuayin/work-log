@@ -142,6 +142,8 @@ export async function handleGrafanaWebhook(
   const lokiEnrichment = await enrichGrafanaAlertWithLoki(payload, lokiOptions);
   if (lokiEnrichment.matched && !lokiEnrichment.ok) {
     console.warn(`[Grafana Loki] ดึง Error Log ไม่สำเร็จ (fallback ใช้ข้อมูล Grafana เดิม): ${lokiEnrichment.error}`);
+  } else if (lokiEnrichment.matched && lokiEnrichment.ok && !lokiEnrichment.summaryText) {
+    console.info(`[Grafana Loki] ค้นหาใน Loki สำเร็จแต่ไม่พบ Error Log ที่ตรงเงื่อนไข (${lokiEnrichment.query || 'os-logs'})`);
   }
 
   const hasLokiLogs = Boolean(lokiEnrichment.matched && lokiEnrichment.ok && lokiEnrichment.summaryText);
@@ -168,6 +170,8 @@ export async function handleGrafanaWebhook(
         promptParts.push(lokiLogsBlock);
       } else if (lokiEnrichment.matched && !lokiEnrichment.ok) {
         promptParts.push(`หมายเหตุ: ไม่สามารถดึง Error Log เพิ่มเติมจาก Loki ได้ (${lokiEnrichment.error})`);
+      } else if (lokiEnrichment.matched && lokiEnrichment.ok) {
+        promptParts.push(`หมายเหตุ: ค้นหาใน Loki แล้วไม่พบ Error Log เพิ่มเติมในช่วงเวลาของ Alert (${lokiEnrichment.query || 'os-logs'})`);
       }
 
       const { response: res } = await generateWithModels(
@@ -207,6 +211,8 @@ export async function handleGrafanaWebhook(
     contentSections.push(lokiLogsBlock);
   } else if (lokiEnrichment.matched && !lokiEnrichment.ok) {
     contentSections.push(`[หมายเหตุ Loki] ไม่สามารถดึง Error Log เพิ่มเติมได้ (${lokiEnrichment.error})`);
+  } else if (lokiEnrichment.matched && lokiEnrichment.ok) {
+    contentSections.push(`[หมายเหตุ Loki] ค้นหาใน Loki แล้วไม่พบ Error Log ที่ตรงเงื่อนไขในช่วงเวลาของ Alert (${lokiEnrichment.query || 'os-logs'})`);
   }
   contentSections.push(`รายละเอียดต้นฉบับจาก Grafana:\n${rawText}`);
 
