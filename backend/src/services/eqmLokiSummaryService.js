@@ -818,13 +818,23 @@ export async function getDailyLokiSummary(
 
 export async function runDailyEqmLokiSummary({
   userId = null,
+  targetUserIds: explicitTargetUserIds = null,
   date = null,
   sendTelegram = true,
   sendFcm = true,
+  includeAi = true,
+  lokiUrl = env.lokiUrl,
+  lokiQuery = env.lokiQuery,
+  lokiLimit = env.lokiLimit,
+  lokiTimeoutMs = env.lokiTimeoutMs,
+  title = '📊 สรุปประสิทธิภาพระบบ EQM ประจำวัน',
   aiClient = null,
   fetchImpl = fetch,
 } = {}) {
-  const targetUserIds = await resolveEqmTargetUserIds(userId);
+  const targetUserIds =
+    Array.isArray(explicitTargetUserIds) && explicitTargetUserIds.length > 0
+      ? explicitTargetUserIds
+      : await resolveEqmTargetUserIds(userId);
   const primaryTargetUserId = targetUserIds[0];
   const targetDate = date || getBangkokDateIso();
   console.log(
@@ -833,6 +843,11 @@ export async function runDailyEqmLokiSummary({
 
   const result = await getDailyLokiSummary(targetDate, {
     userId: primaryTargetUserId,
+    lokiUrl,
+    lokiQuery,
+    lokiLimit,
+    lokiTimeoutMs,
+    includeAi,
     aiClient,
     fetchImpl,
   });
@@ -852,7 +867,7 @@ export async function runDailyEqmLokiSummary({
   for (const recipientUserId of targetUserIds) {
     const notif = await createAppNotification(recipientUserId, {
       type: 'eqm_loki_daily',
-      title: '📊 สรุปประสิทธิภาพระบบ EQM ประจำวัน',
+      title,
       full_content: result.message,
       ref_type: 'eqm-cron',
     });

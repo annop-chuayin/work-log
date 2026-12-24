@@ -17,6 +17,10 @@ import type {
   AiPolicyResponse,
   AiUsageMeta,
   UserProfile,
+  LogMonitorItem,
+  LogMonitorPreset,
+  LokiIntegrationConfig,
+  UserAutomationSettings,
   UserLeaveItem,
   UserSessionsResponse,
   UserWebhookKey,
@@ -540,4 +544,69 @@ export const api = {
     request<{ deleted: boolean }>(`/api/leaves/${id}`, {
       method: 'DELETE',
     }),
+
+  // Universal Settings: Automation, Loki Integration & Log Monitors
+  getAutomationSettings: () =>
+    request<{ settings: UserAutomationSettings }>('/api/settings/automation'),
+  updateAutomationSettings: (payload: Partial<UserAutomationSettings>) =>
+    request<{ settings: UserAutomationSettings }>('/api/settings/automation', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  runWeeklyDigestNow: () =>
+    request<{
+      ok: boolean;
+      skipped: boolean;
+      item_count: number;
+      settings: UserAutomationSettings;
+    }>('/api/settings/automation/weekly-digest/run', { method: 'POST' }),
+
+  getLokiConfig: () =>
+    request<{ config: LokiIntegrationConfig }>('/api/settings/integrations/loki'),
+  updateLokiConfig: (payload: Partial<LokiIntegrationConfig>) =>
+    request<{ config: LokiIntegrationConfig }>('/api/settings/integrations/loki', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  testLokiConnection: (base_url?: string) =>
+    request<{ ok: boolean; status?: number; message: string; labels_sample?: string[] }>(
+      '/api/settings/integrations/loki/test',
+      {
+        method: 'POST',
+        body: JSON.stringify({ base_url: base_url || '' }),
+      }
+    ),
+
+  listLogMonitors: () => request<{ monitors: LogMonitorItem[] }>('/api/settings/log-monitors'),
+  createLogMonitor: (payload: {
+    name: string;
+    preset: LogMonitorPreset;
+    loki_query: string;
+    schedule_time: string;
+    enabled: boolean;
+    use_ai: boolean;
+    send_fcm: boolean;
+    target_usernames?: string;
+  }) =>
+    request<{ monitor: LogMonitorItem }>('/api/settings/log-monitors', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateLogMonitor: (id: number, payload: Partial<LogMonitorItem>) =>
+    request<{ monitor: LogMonitorItem }>(`/api/settings/log-monitors/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  deleteLogMonitor: (id: number) =>
+    request<{ deleted: boolean }>(`/api/settings/log-monitors/${id}`, {
+      method: 'DELETE',
+    }),
+  runLogMonitorNow: (id: number, date?: string) =>
+    request<{ ok: boolean; monitor_id: number; run_date: string; summary: string }>(
+      `/api/settings/log-monitors/${id}/run`,
+      {
+        method: 'POST',
+        body: JSON.stringify(date ? { date } : {}),
+      }
+    ),
 };

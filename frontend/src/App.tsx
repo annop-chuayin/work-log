@@ -18,12 +18,11 @@ import {
   syncDesktopFcmTokenIfGranted,
 } from './lib/firebase';
 
-type Tab = 'dashboard' | 'analytics' | 'ai-usage' | 'repositories' | 'projects';
+type Tab = 'dashboard' | 'analytics' | 'ai-usage' | 'repositories' | 'projects' | 'settings';
 
 export function App() {
   const [authChecked, setAuthChecked] = useState(false);
   const [user, setUser] = useState<UserProfile | null>(null);
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
   const [tab, setTab] = useState<Tab>('dashboard');
   const [notifOpen, setNotifOpen] = useState(false);
@@ -216,9 +215,13 @@ export function App() {
             </button>
             <button
               type="button"
-              onClick={() => setSettingsOpen(true)}
-              title="ตั้งค่าบัญชี & Gemini API Key"
-              className="relative inline-flex items-center gap-1.5 p-2 sm:px-2.5 sm:py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-indigo-600 transition"
+              onClick={() => setTab(tab === 'settings' ? 'dashboard' : 'settings')}
+              title="ตั้งค่าบัญชี & ระบบ"
+              className={`relative inline-flex items-center gap-1.5 p-2 sm:px-2.5 sm:py-1.5 rounded-lg border text-xs font-medium transition ${
+                tab === 'settings'
+                  ? 'border-indigo-300 bg-indigo-50 text-indigo-700'
+                  : 'border-slate-200 text-slate-600 hover:bg-slate-100 hover:text-indigo-600'
+              }`}
             >
               <Settings className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
               <span className="hidden sm:inline">@{user.username}</span>
@@ -239,7 +242,7 @@ export function App() {
             </span>
             <button
               type="button"
-              onClick={() => setSettingsOpen(true)}
+              onClick={() => setTab('settings')}
               className="px-2.5 py-1 rounded-md bg-amber-600 hover:bg-amber-700 text-white font-medium shrink-0"
             >
               ตั้งค่าเลย
@@ -252,7 +255,7 @@ export function App() {
         {tab === 'dashboard' && (
           <DashboardPage
             user={user}
-            onOpenSettings={() => setSettingsOpen(true)}
+            onOpenSettings={() => setTab('settings')}
             onNavigate={(nextTab) => setTab(nextTab)}
           />
         )}
@@ -260,11 +263,20 @@ export function App() {
         {tab === 'ai-usage' && (
           <AiUsagePage
             hasGeminiKey={user.has_gemini_key}
-            onOpenSettings={() => setSettingsOpen(true)}
+            onOpenSettings={() => setTab('settings')}
           />
         )}
         {tab === 'repositories' && <RepositoriesPage />}
         {tab === 'projects' && <ProjectsPage />}
+        {tab === 'settings' && (
+          <AccountSettingsModal
+            open={true}
+            user={user}
+            onClose={() => setTab('dashboard')}
+            onUserUpdated={(updated) => setUser(updated)}
+            onLogout={handleLogout}
+          />
+        )}
       </main>
 
       <nav className="sm:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur border-t border-slate-200 pb-[env(safe-area-inset-bottom)]">
@@ -284,13 +296,6 @@ export function App() {
           ))}
         </div>
       </nav>
-      <AccountSettingsModal
-        open={settingsOpen}
-        user={user}
-        onClose={() => setSettingsOpen(false)}
-        onUserUpdated={(updated) => setUser(updated)}
-        onLogout={handleLogout}
-      />
       <NotificationDrawer
         open={notifOpen}
         notifications={notifications}
@@ -302,7 +307,7 @@ export function App() {
       <QuickGuideModal
         open={guideOpen}
         onClose={() => setGuideOpen(false)}
-        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenSettings={() => setTab('settings')}
         onNavigate={(nextTab) => setTab(nextTab)}
       />
     </div>

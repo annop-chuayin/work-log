@@ -1,5 +1,6 @@
 import { env } from '../config/env.js';
 import { sanitizeText } from '../utils/sanitize.js';
+import { getLokiIntegrationConfig } from './settingsService.js';
 import { getBangkokDateTime } from './eqmLokiSummaryService.js';
 import { isNoiseLine, sanitizeCommand } from './osLokiSummaryService.js';
 
@@ -214,7 +215,7 @@ export function summarizeLokiStreams(streams = [], maxEntries = DEFAULT_MAX_ENTR
 export async function enrichGrafanaAlertWithLoki(
   payload = {},
   {
-    lokiUrl = env.lokiUrl,
+    lokiUrl = null,
     lokiTimeoutMs = DEFAULT_LOKI_TIMEOUT_MS,
     fetchImpl = fetch,
     nowMs = Date.now(),
@@ -231,9 +232,25 @@ export async function enrichGrafanaAlertWithLoki(
     return { matched: false, skippedReason: 'no_matching_rule' };
   }
 
+  let effectiveUrl = lokiUrl;
+  if (!effectiveUrl) {
+    try {
+      const lokiCfg = await getLokiIntegrationConfig();
+      if (!lokiCfg.enabled || !lokiCfg.grafana_enrichment_enabled || !lokiCfg.base_url) {
+        return { matched: false, skippedReason: 'loki_disabled' };
+      }
+      effectiveUrl = lokiCfg.base_url;
+    } catch {
+      effectiveUrl = env.lokiUrl;
+    }
+  }
+
   const query = buildLogqlQuery(rule, labels);
   const { startNs, endNs } = computeQueryRangeNs(payload, rule, nowMs);
-  const baseUrl = String(lokiUrl || 'http://loki:3100').replace(/\/+$/, '');
+  const baseUrl = String(effectiveUrl || '').replace(/\/+$/, '');
+  if (!baseUrl) {
+    return { matched: false, skippedReason: 'loki_unconfigured' };
+  }
 
   try {
     const url = new URL(`${baseUrl}/loki/api/v1/query_range`);

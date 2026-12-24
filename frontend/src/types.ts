@@ -502,3 +502,51 @@ export interface UserSessionsResponse {
   items: UserSessionItem[];
   idle_ttl_hours: number;
 }
+
+export interface UserAutomationSettings {
+  user_id: number;
+  weekly_digest_enabled: boolean;
+  weekly_digest_day: number;
+  weekly_digest_time: string;
+  weekly_digest_since_days: number;
+  weekly_digest_sync_first: boolean;
+  weekly_digest_send_fcm: boolean;
+  weekly_digest_last_run_date: string | null;
+  weekly_digest_last_status: string | null;
+  weekly_digest_last_error: string | null;
+  work_start_time: string;
+  work_end_time: string;
+  lunch_start_time: string;
+  lunch_end_time: string;
+  updated_at: string | null;
+}
+
+export interface LokiIntegrationConfig {
+  enabled: boolean;
+  base_url: string;
+  timeout_ms: number;
+  limit: number;
+  ai_model: string;
+  grafana_enrichment_enabled: boolean;
+  updated_at: string | null;
+}
+
+export type LogMonitorPreset = 'app_php' | 'os_linux' | 'generic';
+
+export interface LogMonitorItem {
+  id: number;
+  name: string;
+  preset: LogMonitorPreset;
+  loki_query: string;
+  schedule_time: string;
+  enabled: boolean;
+  use_ai: boolean;
+  send_fcm: boolean;
+  target_usernames: string;
+  last_run_date: string | null;
+  last_run_at: string | null;
+  last_run_status: string | null;
+  last_run_summary: string | null;
+  created_at: string;
+  updated_at: string;
+}

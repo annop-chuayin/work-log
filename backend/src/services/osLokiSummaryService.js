@@ -604,6 +604,12 @@ export async function runDailyOsLokiSummary({
   userId = null,
   date = null,
   sendFcm = true,
+  includeAi = true,
+  lokiUrl = env.lokiUrl,
+  lokiQuery = env.osLokiQuery,
+  lokiLimit = env.lokiLimit,
+  lokiTimeoutMs = env.lokiTimeoutMs,
+  title = '🛡️ สรุป OS Logs ประจำวัน',
   aiClient = null,
   fetchImpl = fetch,
 } = {}) {
@@ -616,6 +622,11 @@ export async function runDailyOsLokiSummary({
 
   const result = await getDailyOsLokiSummary(targetDate, {
     userId: targetUserId,
+    lokiUrl,
+    lokiQuery,
+    lokiLimit,
+    lokiTimeoutMs,
+    includeAi,
     aiClient,
     fetchImpl,
   });
@@ -626,7 +637,7 @@ export async function runDailyOsLokiSummary({
 
   const notif = await createAppNotification(targetUserId, {
     type: 'os_loki_daily',
-    title: '🛡️ สรุป OS Logs ประจำวัน',
+    title,
     full_content: result.message,
     ref_type: 'os-cron',
   });

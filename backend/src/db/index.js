@@ -336,6 +336,48 @@ export async function initDatabase(connectionString = env.databaseUrl, options =
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
     CREATE INDEX IF NOT EXISTS idx_user_leaves_user_date ON user_leaves(user_id, leave_date);
+
+    CREATE TABLE IF NOT EXISTS user_automation_settings (
+      user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      weekly_digest_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+      weekly_digest_day SMALLINT NOT NULL DEFAULT 6,
+      weekly_digest_time VARCHAR(5) NOT NULL DEFAULT '17:30',
+      weekly_digest_since_days SMALLINT NOT NULL DEFAULT 7,
+      weekly_digest_sync_first BOOLEAN NOT NULL DEFAULT TRUE,
+      weekly_digest_send_fcm BOOLEAN NOT NULL DEFAULT TRUE,
+      weekly_digest_last_run_date VARCHAR(10),
+      weekly_digest_last_status VARCHAR(24),
+      weekly_digest_last_error TEXT,
+      work_start_time VARCHAR(5) NOT NULL DEFAULT '08:00',
+      work_end_time VARCHAR(5) NOT NULL DEFAULT '17:00',
+      lunch_start_time VARCHAR(5) NOT NULL DEFAULT '12:00',
+      lunch_end_time VARCHAR(5) NOT NULL DEFAULT '13:00',
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+
+    CREATE TABLE IF NOT EXISTS system_integrations (
+      key VARCHAR(64) PRIMARY KEY,
+      config_json TEXT NOT NULL DEFAULT '{}',
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+
+    CREATE TABLE IF NOT EXISTS log_monitors (
+      id SERIAL PRIMARY KEY,
+      name VARCHAR(120) NOT NULL,
+      preset VARCHAR(32) NOT NULL DEFAULT 'generic',
+      loki_query TEXT NOT NULL,
+      schedule_time VARCHAR(5) NOT NULL DEFAULT '18:30',
+      enabled BOOLEAN NOT NULL DEFAULT TRUE,
+      use_ai BOOLEAN NOT NULL DEFAULT TRUE,
+      send_fcm BOOLEAN NOT NULL DEFAULT TRUE,
+      target_usernames TEXT NOT NULL DEFAULT '',
+      last_run_date VARCHAR(10),
+      last_run_at TIMESTAMPTZ,
+      last_run_status VARCHAR(24),
+      last_run_summary TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
   `);
 
   // Bootstrap initial admin user if users table is empty
@@ -383,6 +425,80 @@ export async function initDatabase(connectionString = env.databaseUrl, options =
          WHERE id = $3 AND encrypted_gemini_api_key IS NULL`,
         [encryptSecret(rawAdminGeminiKey), buildKeyPrefix(rawAdminGeminiKey), primaryAdminId]
       );
+    }
+  }
+
+  // Auto-seed per-user weekly digest settings for existing users who already have a Gemini API Key
+  await pool.query(
+    `INSERT INTO user_automation_settings (
+       user_id, weekly_digest_enabled, weekly_digest_day, weekly_digest_time
+     )
+     SELECT id, TRUE, 6, '17:30'
+     FROM users
+     WHERE is_active = TRUE AND encrypted_gemini_api_key IS NOT NULL
+     ON CONFLICT (user_id) DO NOTHING`
+  );
+
+  // Auto-migrate Loki integration & monitors ONLY on first run if Loki env is explicitly set or legacy notes exist
+  const { rows: lokiIntRows } = await pool.query(
+    `SELECT key FROM system_integrations WHERE key = 'loki'`
+  );
+  if (lokiIntRows.length === 0) {
+    const hasExplicitLokiEnv = Boolean(
+      String(process.env.LOKI_URL || process.env.LOKI_BASE_URL || '').trim()
+    );
+    const { rows: noteCntRows } = await pool.query(
+      `SELECT COUNT(*)::int AS cnt FROM daily_log_notes`
+    );
+    const hasLegacyLokiUsage = hasExplicitLokiEnv || (noteCntRows[0]?.cnt || 0) > 0;
+
+    const lokiCfg = hasLegacyLokiUsage
+      ? {
+          enabled: true,
+          base_url: String(env.lokiBaseUrl || env.lokiUrl || '').trim().replace(/\/+$/, ''),
+          timeout_ms: env.lokiTimeoutMs || 30000,
+          limit: env.lokiLimit || 50000,
+          ai_model: env.lokiAiModel || '',
+          grafana_enrichment_enabled: true,
+        }
+      : {
+          enabled: false,
+          base_url: '',
+          timeout_ms: 30000,
+          limit: 50000,
+          ai_model: '',
+          grafana_enrichment_enabled: false,
+        };
+
+    await pool.query(
+      `INSERT INTO system_integrations (key, config_json, updated_at)
+       VALUES ('loki', $1, NOW())
+       ON CONFLICT (key) DO NOTHING`,
+      [JSON.stringify(lokiCfg)]
+    );
+
+    if (hasLegacyLokiUsage) {
+      const { rows: monCntRows } = await pool.query(
+        `SELECT COUNT(*)::int AS cnt FROM log_monitors`
+      );
+      if ((monCntRows[0]?.cnt || 0) === 0) {
+        const targetUsersStr = Array.isArray(env.lokiTargetUsernames)
+          ? env.lokiTargetUsernames.join(', ')
+          : '';
+        await pool.query(
+          `INSERT INTO log_monitors (name, preset, loki_query, schedule_time, enabled, use_ai, send_fcm, target_usernames)
+           VALUES
+             ($1, 'app_php', $2, '18:30', TRUE, TRUE, TRUE, $3),
+             ($4, 'os_linux', $5, '20:35', TRUE, TRUE, TRUE, '')`,
+          [
+            'App Daily Logs (Loki)',
+            env.lokiQuery || '{container="eqm-app"}',
+            targetUsersStr,
+            'Server OS Logs (Loki)',
+            env.osLokiQuery || '{job="os-logs"}',
+          ]
+        );
+      }
     }
   }
 
