@@ -24,6 +24,7 @@ import {
   AI_STYLE_PRESETS,
   buildModelCatalog,
   getAiModelPolicy,
+  syncGeminiCatalogFromModelsDev,
   updateAiModelPolicy,
 } from '../services/aiPolicyService.js';
 
@@ -83,7 +84,22 @@ const adminUpdateAiPolicySchema = z.object({
         z.object({ id: z.string().min(3).max(80), label: z.string().max(80).optional() }),
       ])
     )
-    .max(30)
+    .max(40)
+    .optional(),
+  primary_fallback_chain: z.array(z.string().min(1).max(80)).min(1).max(20).optional(),
+  lite_fallback_chain: z.array(z.string().min(1).max(80)).min(1).max(20).optional(),
+  pricing_overrides: z
+    .array(
+      z.object({
+        id: z.string().min(3).max(80),
+        label: z.string().max(80).optional(),
+        input: z.coerce.number().min(0).max(1000).nullable().optional(),
+        output: z.coerce.number().min(0).max(1000).nullable().optional(),
+        cached: z.coerce.number().min(0).max(1000).nullable().optional(),
+        manual_override: z.boolean().optional(),
+      })
+    )
+    .max(60)
     .optional(),
   default_primary_model: z.string().min(1).max(80).optional(),
   default_lite_model: z.string().min(1).max(80).optional(),
@@ -260,5 +276,17 @@ export async function userRoutes(fastify) {
       policy,
       catalog: buildModelCatalog(policy),
     };
+  });
+
+  fastify.post('/api/admin/ai-policy/sync', { preHandler: requireAdmin }, async (request, reply) => {
+    try {
+      const result = await syncGeminiCatalogFromModelsDev(request.user.userId);
+      return result;
+    } catch (err) {
+      const code = err?.statusCode || 502;
+      return reply.code(code).send({
+        error: err instanceof Error ? err.message : 'ไม่สามารถซิงก์แคตตาล็อกโมเดลจาก models.dev ได้',
+      });
+    }
   });
 }

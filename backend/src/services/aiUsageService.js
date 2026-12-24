@@ -15,8 +15,47 @@ export const MODEL_PRICING_PER_1M_USD = [
 
 const FALLBACK_RATE = { input: 0.3, output: 2.5, cached: 0.03 };
 
+// Dynamic pricing catalog cache (populated from system_settings ai_model_policy)
+let dynamicPricingEntries = [];
+
+export function setDynamicPricingCatalog(entries = []) {
+  if (!Array.isArray(entries)) {
+    dynamicPricingEntries = [];
+    return;
+  }
+  dynamicPricingEntries = entries
+    .filter((e) => e && e.id && Number.isFinite(Number(e.input)) && Number.isFinite(Number(e.output)))
+    .map((e) => ({
+      id: String(e.id).trim().toLowerCase(),
+      prefix: String(e.id).trim().toLowerCase(),
+      label: e.label || String(e.id),
+      input: Number(e.input),
+      output: Number(e.output),
+      cached:
+        e.cached !== null && e.cached !== undefined && Number.isFinite(Number(e.cached))
+          ? Number(e.cached)
+          : Number((Number(e.input) * 0.1).toFixed(4)),
+      category: e.category || 'other',
+      status: e.status || 'active',
+      manual_override: Boolean(e.manual_override),
+      source: e.source || 'builtin',
+    }))
+    // Longest prefix first so more specific IDs match before shorter prefixes
+    .sort((a, b) => b.prefix.length - a.prefix.length);
+}
+
+export function getDynamicPricingCatalog() {
+  return dynamicPricingEntries;
+}
+
 export function getModelPricing(modelName) {
-  const m = String(modelName || '').toLowerCase();
+  const m = String(modelName || '').trim().toLowerCase();
+  if (m && dynamicPricingEntries.length > 0) {
+    const exact = dynamicPricingEntries.find((e) => e.id === m);
+    if (exact) return exact;
+    const byPrefix = dynamicPricingEntries.find((e) => m.startsWith(e.prefix));
+    if (byPrefix) return byPrefix;
+  }
   for (const entry of MODEL_PRICING_PER_1M_USD) {
     if (m.startsWith(entry.prefix)) return entry;
   }
@@ -292,10 +331,80 @@ export async function getAiUsageSummary(
     })),
     by_day: byDayDesc.reverse().map((r) => ({ ...r, total_tokens: Number(r.total_tokens) })),
     logs,
-    pricing_table: MODEL_PRICING_PER_1M_USD,
+    pricing_table: await resolveActivePricingTable(),
   };
 }
 
 export async function clearAiUsageLogs(userId) {
   await query('DELETE FROM ai_usage_logs WHERE user_id = $1', [Number(userId)]);
+}
+
+async function resolveActivePricingTable() {
+  try {
+    const row = await queryOne(`SELECT value_json FROM system_settings WHERE key = 'ai_model_policy'`);
+    const policy = row?.value_json;
+    if (policy && Array.isArray(policy.allowed_models) && policy.allowed_models.length > 0) {
+      const catalogMap = new Map();
+      for (const m of MODEL_PRICING_PER_1M_USD) {
+        catalogMap.set(m.prefix, {
+          prefix: m.prefix,
+          label: m.label,
+          input: m.input,
+          output: m.output,
+          cached: m.cached,
+          manual_override: false,
+          source: 'builtin',
+        });
+      }
+      if (Array.isArray(policy.pricing_catalog)) {
+        setDynamicPricingCatalog(policy.pricing_catalog);
+        for (const entry of policy.pricing_catalog) {
+          if (!entry || !entry.id) continue;
+          const id = String(entry.id).trim().toLowerCase();
+          if (Number.isFinite(Number(entry.input)) && Number.isFinite(Number(entry.output))) {
+            catalogMap.set(id, {
+              prefix: id,
+              label: entry.label || id,
+              input: Number(entry.input),
+              output: Number(entry.output),
+              cached:
+                entry.cached !== null && entry.cached !== undefined && Number.isFinite(Number(entry.cached))
+                  ? Number(entry.cached)
+                  : Number((Number(entry.input) * 0.1).toFixed(4)),
+              status: entry.status || 'active',
+              category: entry.category || 'other',
+              manual_override: Boolean(entry.manual_override),
+              source: entry.source || 'models.dev',
+            });
+          }
+        }
+      }
+
+      const activeRows = [];
+      for (const rawId of policy.allowed_models) {
+        const id = String(rawId || '').trim().toLowerCase();
+        const found = catalogMap.get(id);
+        if (found) {
+          activeRows.push(found);
+        } else {
+          const fallback = getModelPricing(id);
+          activeRows.push({
+            prefix: id,
+            label: id,
+            input: fallback.input,
+            output: fallback.output,
+            cached: fallback.cached ?? Number((fallback.input * 0.1).toFixed(4)),
+            status: 'custom',
+            category: 'other',
+            manual_override: false,
+            source: 'fallback',
+          });
+        }
+      }
+      if (activeRows.length > 0) return activeRows;
+    }
+  } catch {
+    // Fallback to built-in list if settings table unavailable
+  }
+  return MODEL_PRICING_PER_1M_USD;
 }

@@ -1,5 +1,6 @@
 import { sanitizeText } from '../utils/sanitize.js';
-import { LOW_PRIORITY_MODELS, generateWithModels } from './aiService.js';
+import { generateWithModels } from './aiService.js';
+import { resolveUserAiModels } from './aiPolicyService.js';
 import { enrichGrafanaAlertWithLoki } from './grafanaLokiEnrichmentService.js';
 import { authenticateUserWebhookKey, getUserGeminiApiKey } from './userService.js';
 import { GoogleGenAI } from '@google/genai';
@@ -174,9 +175,10 @@ export async function handleGrafanaWebhook(
         promptParts.push(`หมายเหตุ: ค้นหาใน Loki แล้วไม่พบ Error Log เพิ่มเติมในช่วงเวลาของ Alert (${lokiEnrichment.query || 'os-logs'})`);
       }
 
+      const fallbackModels = await resolveUserAiModels(userId, 'lite');
       const { response: res } = await generateWithModels(
         client,
-        LOW_PRIORITY_MODELS,
+        fallbackModels,
         {
           contents: promptParts.join('\n\n'),
           config: {

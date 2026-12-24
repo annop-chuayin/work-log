@@ -413,6 +413,10 @@ export interface AiUsageSummaryResponse {
     input: number;
     output: number;
     cached: number;
+    status?: string;
+    category?: string;
+    manual_override?: boolean;
+    source?: string;
   }>;
 }
 
@@ -448,11 +452,19 @@ export interface UserProfile {
   updated_at?: string;
 }
 
+export type AiModelCategory = 'flash-lite' | 'flash' | 'pro' | 'other' | 'deprecated';
+
 export interface AiModelCatalogItem {
   id: string;
   label: string;
+  category?: AiModelCategory;
+  status?: 'active' | 'beta' | 'deprecated' | 'custom';
   input_usd_per_1m: number | null;
   output_usd_per_1m: number | null;
+  cached_usd_per_1m?: number | null;
+  context_limit?: number | null;
+  manual_override?: boolean;
+  source?: string;
   is_custom: boolean;
   is_allowed: boolean;
 }
@@ -460,10 +472,22 @@ export interface AiModelCatalogItem {
 export interface AiModelPolicy {
   allowed_models: string[];
   custom_models: Array<{ id: string; label: string }>;
+  primary_fallback_chain?: string[];
+  lite_fallback_chain?: string[];
   default_primary_model: string;
   default_lite_model: string;
   max_custom_instructions_length: number;
+  last_synced_at?: string | null;
+  sync_source?: string | null;
   updated_at?: string | null;
+}
+
+export interface AiPolicySyncStats {
+  total_fetched: number;
+  added_count: number;
+  updated_count: number;
+  preserved_overrides: number;
+  deprecated_allowed: string[];
 }
 
 export interface AiStylePresetItem {

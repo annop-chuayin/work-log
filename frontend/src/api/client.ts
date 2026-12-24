@@ -14,6 +14,7 @@ import type {
   SyncLog,
   AiModelCatalogItem,
   AiModelPolicy,
+  AiPolicySyncStats,
   AiPolicyResponse,
   AiUsageMeta,
   UserProfile,
@@ -352,6 +353,16 @@ export const api = {
   updateAdminAiPolicy: (payload: {
     allowed_models?: string[];
     custom_models?: Array<{ id: string; label: string }>;
+    primary_fallback_chain?: string[];
+    lite_fallback_chain?: string[];
+    pricing_overrides?: Array<{
+      id: string;
+      label?: string;
+      input?: number | null;
+      output?: number | null;
+      cached?: number | null;
+      manual_override?: boolean;
+    }>;
     default_primary_model?: string;
     default_lite_model?: string;
     max_custom_instructions_length?: number;
@@ -360,6 +371,11 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(payload),
     }),
+  syncAdminAiPolicy: () =>
+    request<{ policy: AiModelPolicy; catalog: AiModelCatalogItem[]; sync_stats: AiPolicySyncStats }>(
+      '/api/admin/ai-policy/sync',
+      { method: 'POST' }
+    ),
   getChatHistory: (limit = 100) =>
     request<{ items: AiChatHistoryItem[] }>(`/api/ai/chat/history?limit=${limit}`),
   clearChatHistory: () =>

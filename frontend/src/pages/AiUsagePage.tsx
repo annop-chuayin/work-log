@@ -344,7 +344,9 @@ export const AiUsagePage: React.FC<AiUsagePageProps> = ({
             onClick={() => setShowPricing((v) => !v)}
             className="w-full px-4 py-3 flex items-center justify-between text-xs font-medium text-slate-700 hover:bg-slate-50"
           >
-            <span>ตารางราคาอ้างอิง Gemini Paid Tier (USD ต่อ 1M Tokens)</span>
+            <span>
+              ตารางราคาอ้างอิงโมเดลที่เปิดใช้งาน ({data.pricing_table.length} รุ่น • USD ต่อ 1M Tokens)
+            </span>
             {showPricing ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
           </button>
           {showPricing && (
@@ -354,14 +356,25 @@ export const AiUsagePage: React.FC<AiUsagePageProps> = ({
                   <tr>
                     <th className="py-1.5 pr-3">Model</th>
                     <th className="py-1.5 px-2 text-right">Input / 1M</th>
+                    <th className="py-1.5 px-2 text-right">Cached / 1M</th>
                     <th className="py-1.5 pl-2 text-right">Output+Think / 1M</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 font-mono">
                   {data.pricing_table.map((p) => (
                     <tr key={p.prefix}>
-                      <td className="py-1.5 pr-3 text-slate-700">{p.prefix}</td>
+                      <td className="py-1.5 pr-3 text-slate-700">
+                        <span>{p.prefix}</span>
+                        {p.manual_override && (
+                          <span className="ml-1.5 px-1.5 py-0.5 rounded text-[10px] font-sans bg-amber-100 text-amber-800">
+                            override
+                          </span>
+                        )}
+                      </td>
                       <td className="py-1.5 px-2 text-right">${p.input.toFixed(2)}</td>
+                      <td className="py-1.5 px-2 text-right text-slate-500">
+                        ${(p.cached ?? p.input * 0.1).toFixed(3)}
+                      </td>
                       <td className="py-1.5 pl-2 text-right">${p.output.toFixed(2)}</td>
                     </tr>
                   ))}
