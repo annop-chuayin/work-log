@@ -525,7 +525,7 @@ export async function generateDailyLokiAiInsight(
     } catch {
       lokiModelOverride = env.lokiAiModel ? String(env.lokiAiModel).trim() : null;
     }
-    candidateModels = await resolveUserAiModels(targetUserId, 'lite', {
+    candidateModels = await resolveUserAiModels(targetUserId, 'primary', {
       overrideModel: lokiModelOverride,
     });
   }

@@ -370,7 +370,7 @@ async function generateOsLokiAiInsight(date, aiContext, { userId = null, aiClien
   }
   const candidateModels = aiClient
     ? [env.lokiAiModel || 'gemini-3.5-flash-lite']
-    : await resolveUserAiModels(targetUserId, 'lite', {
+    : await resolveUserAiModels(targetUserId, 'primary', {
         overrideModel: lokiModelOverride,
       });
 
