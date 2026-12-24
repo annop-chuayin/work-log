@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { env } from '../config/env.js';
 import {
   clearAllNotifications,
   createAppNotification,
@@ -23,6 +24,35 @@ const batchDeleteSchema = z.object({
 });
 
 export async function notificationRoutes(fastify) {
+  fastify.get('/api/notifications/fcm-web-config', async () => {
+    const raw = String(env.firebaseWebConfigJson || '').trim();
+    const vapidKey = String(env.firebaseVapidPublicKey || '').trim();
+    if (!raw || !vapidKey) {
+      return { configured: false, firebase_config: null, vapid_public_key: '' };
+    }
+    try {
+      const parsed = JSON.parse(raw);
+      if (!parsed?.apiKey || !parsed?.projectId || !parsed?.appId) {
+        return { configured: false, firebase_config: null, vapid_public_key: '' };
+      }
+      return {
+        configured: true,
+        firebase_config: {
+          apiKey: String(parsed.apiKey),
+          authDomain: parsed.authDomain ? String(parsed.authDomain) : undefined,
+          projectId: String(parsed.projectId),
+          storageBucket: parsed.storageBucket ? String(parsed.storageBucket) : undefined,
+          messagingSenderId: parsed.messagingSenderId ? String(parsed.messagingSenderId) : undefined,
+          appId: String(parsed.appId),
+          measurementId: parsed.measurementId ? String(parsed.measurementId) : undefined,
+        },
+        vapid_public_key: vapidKey,
+      };
+    } catch {
+      return { configured: false, firebase_config: null, vapid_public_key: '' };
+    }
+  });
+
   fastify.get('/api/notifications', async (request) => {
     const limit = request.query?.limit ? Number(request.query.limit) : 30;
     const data = await listNotifications(request.user.userId, { limit });

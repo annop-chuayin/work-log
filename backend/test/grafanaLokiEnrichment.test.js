@@ -13,7 +13,7 @@ describe('Grafana Loki Alert Enrichment', () => {
   it('matches alert rule by __alert_rule_uid__ or alertname and skips unrelated alerts', () => {
     const byUid = findMatchingEnrichmentRule({
       commonLabels: {
-        __alert_rule_uid__: 'ag6t44qj9yqkgb',
+        __alert_rule_uid__: 'demo-os-rule-uid',
         alertname: 'Renamed Alert',
       },
     });
@@ -117,7 +117,7 @@ describe('Grafana Loki Alert Enrichment', () => {
     const firingPayload = {
       status: 'firing',
       commonLabels: {
-        __alert_rule_uid__: 'ag6t44qj9yqkgb',
+        __alert_rule_uid__: 'demo-os-rule-uid',
         alertname: 'Server OS Error Logs',
         node: 'server-docker',
         unit: 'user-session',

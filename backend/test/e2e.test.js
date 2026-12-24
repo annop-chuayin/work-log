@@ -12,8 +12,8 @@ function createLocalGitRepo(baseDir) {
   const workDir = path.join(baseDir, 'sample-src');
   fs.mkdirSync(workDir, { recursive: true });
   execFileSync('git', ['init', '-b', 'main'], { cwd: workDir });
-  execFileSync('git', ['config', 'user.name', 'Annop Dev'], { cwd: workDir });
-  execFileSync('git', ['config', 'user.email', 'annop@company.local'], { cwd: workDir });
+  execFileSync('git', ['config', 'user.name', 'Demo Dev'], { cwd: workDir });
+  execFileSync('git', ['config', 'user.email', 'dev@example.com'], { cwd: workDir });
 
   fs.writeFileSync(path.join(workDir, 'index.js'), 'console.log("hello");\n');
   execFileSync('git', ['add', '.'], { cwd: workDir });
@@ -32,7 +32,7 @@ function createLocalGitRepo(baseDir) {
   execFileSync('git', ['add', '.'], { cwd: workDir });
   execFileSync(
     'git',
-    ['-c', 'user.name=Other Dev', '-c', 'user.email=other@company.local', 'commit', '-m', 'feat: other author work'],
+    ['-c', 'user.name=Other Dev', '-c', 'user.email=other@example.com', 'commit', '-m', 'feat: other author work'],
     { cwd: workDir }
   );
 
@@ -58,10 +58,10 @@ test('Worklog Hub Phase 1 End-to-End Integration', async () => {
                 log_items: [
                   {
                     work_date: '2026-11-25',
-                    project_slug: 'scms-backend',
+                    project_slug: 'demo-backend',
                     category_name: 'แก้บั๊ก',
                     is_new_category: false,
-                    title: 'แก้บั๊กหน้าใบงาน SCMS',
+                    title: 'แก้บั๊กหน้าใบงาน DemoApp',
                     summary: 'แก้ไขปัญหาบันทึกใบงานซ้ำในช่วงเช้า',
                     status: 'done',
                   },
@@ -85,7 +85,7 @@ test('Worklog Hub Phase 1 End-to-End Integration', async () => {
                 query_filters: {
                   start_date: '2020-01-01',
                   end_date: '2020-01-31',
-                  project_slugs: ['scms-backend'],
+                  project_slugs: ['demo-backend'],
                   categories: [],
                   keywords: [],
                   output_style: 'default',
@@ -99,7 +99,7 @@ test('Worklog Hub Phase 1 End-to-End Integration', async () => {
               query_filters: {
                 start_date: '2020-01-01',
                 end_date: '2030-12-31',
-                project_slugs: ['scms-backend'],
+                project_slugs: ['demo-backend'],
                 categories: [],
                 keywords: [],
                 output_style: 'executive',
@@ -149,7 +149,7 @@ test('Worklog Hub Phase 1 End-to-End Integration', async () => {
       method: 'POST',
       url: '/api/projects',
       headers: authHeaders,
-      payload: { name: 'SCMS Backend', slug: 'scms-backend', color: '#2563EB' },
+      payload: { name: 'Demo Backend', slug: 'demo-backend', color: '#2563EB' },
     });
     assert.equal(projRes.statusCode, 201);
     const project = projRes.json();
@@ -161,11 +161,11 @@ test('Worklog Hub Phase 1 End-to-End Integration', async () => {
       headers: authHeaders,
       payload: {
         project_id: project.id,
-        name: 'SCMS Local Repo',
+        name: 'Demo Local Repo',
         repo_url: localRepoPath,
         branch: 'main',
         auth_type: 'none',
-        author_emails: 'annop@company.local',
+        author_emails: 'dev@example.com',
       },
     });
     assert.equal(repoRes.statusCode, 201);
@@ -184,7 +184,7 @@ test('Worklog Hub Phase 1 End-to-End Integration', async () => {
         branch: 'main',
         auth_type: 'token',
         token: 'super-secret-plesk-token',
-        author_emails: 'annop@company.local',
+        author_emails: 'dev@example.com',
       },
     });
     assert.equal(tokenSrcRes.statusCode, 201);
@@ -230,7 +230,7 @@ test('Worklog Hub Phase 1 End-to-End Integration', async () => {
       payload: { since_days: 30 },
     });
     assert.equal(syncRes1.statusCode, 200);
-    assert.equal(syncRes1.json().commits_fetched, 2); // Only annop@company.local's 2 commits
+    assert.equal(syncRes1.json().commits_fetched, 2); // Only dev@example.com's 2 commits
 
     // Re-sync must not duplicate commits
     const syncRes2 = await app.inject({
@@ -255,7 +255,7 @@ test('Worklog Hub Phase 1 End-to-End Integration', async () => {
       method: 'POST',
       url: '/api/ai/chat',
       headers: authHeaders,
-      payload: { message: 'เช้าแก้บั๊กหน้าใบงาน SCMS บ่ายไปช่วยฝ่ายไอทีเดินสายแลน' },
+      payload: { message: 'เช้าแก้บั๊กหน้าใบงาน DemoApp บ่ายไปช่วยฝ่ายไอทีเดินสายแลน' },
     });
     assert.equal(chatLogRes.statusCode, 200);
     const chatLog = chatLogRes.json();
@@ -286,12 +286,12 @@ test('Worklog Hub Phase 1 End-to-End Integration', async () => {
       method: 'POST',
       url: '/api/ai/chat',
       headers: authHeaders,
-      payload: { message: 'ขอสรุปงาน SCMS ทั้งหมดหน่อย' },
+      payload: { message: 'ขอสรุปงาน DemoApp ทั้งหมดหน่อย' },
     });
     assert.equal(chatQueryRes.statusCode, 200);
     const chatQuery = chatQueryRes.json();
     assert.equal(chatQuery.intent, 'QUERY');
-    assert.equal(chatQuery.matched_count, 3); // 2 git + 1 manual SCMS
+    assert.equal(chatQuery.matched_count, 3); // 2 git + 1 manual DemoApp
 
     // 9. AI Chat: 0-match QUERY skips Step 2 Gemini call
     const callsBeforeZero = aiCallCount;
@@ -405,7 +405,7 @@ test('Worklog Hub Phase 1 End-to-End Integration', async () => {
       aiClient: {
         models: {
           async generateContent() {
-            return { text: '📊 สรุปความคืบหน้าประจำสัปดาห์\n1. SCMS Backend\n- ทดสอบระบบ' };
+            return { text: '📊 สรุปความคืบหน้าประจำสัปดาห์\n1. Demo Backend\n- ทดสอบระบบ' };
           },
         },
       },
@@ -484,7 +484,7 @@ test('Worklog Hub Phase 1 End-to-End Integration', async () => {
       headers: { authorization: 'Bearer test-webhook-secret-key' },
       payload: {
         status: 'firing',
-        commonLabels: { alertname: 'HighErrorRate', service: 'scms-api' },
+        commonLabels: { alertname: 'HighErrorRate', service: 'demo-api' },
         alerts: [
           {
             status: 'firing',
@@ -708,7 +708,7 @@ test('On-Demand Commit Risk Review caches result and respects force re-run', asy
           repo_url: localRepoPath,
           branch: 'main',
           auth_type: 'none',
-          author_emails: 'annop@company.local',
+          author_emails: 'dev@example.com',
         },
       })
     ).json();

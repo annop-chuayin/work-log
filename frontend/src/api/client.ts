@@ -491,6 +491,20 @@ export const api = {
   },
 
   // Notifications & FCM
+  getFcmWebConfig: () =>
+    request<{
+      configured: boolean;
+      firebase_config: {
+        apiKey: string;
+        authDomain?: string;
+        projectId: string;
+        storageBucket?: string;
+        messagingSenderId?: string;
+        appId: string;
+        measurementId?: string;
+      } | null;
+      vapid_public_key: string;
+    }>('/api/notifications/fcm-web-config'),
   listNotifications: (limit = 30) =>
     request<NotificationListResponse>(`/api/notifications?limit=${limit}`),
   markNotificationRead: (id: number) =>

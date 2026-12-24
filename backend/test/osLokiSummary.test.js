@@ -53,7 +53,7 @@ describe('OS Loki Daily Summary', () => {
       {
         stream: { job: 'os-logs', node: 'server-docker', syslog_identifier: 'sshd' },
         values: [
-          [String(baseNs + 5000n), 'Accepted password for doz from 192.168.1.69 port 1898 ssh2'],
+          [String(baseNs + 5000n), 'Accepted password for demo-user from 192.0.2.69 port 1898 ssh2'],
           // 6 failed logins within 5 minutes -> brute force alert
           ...Array.from({ length: 6 }, (_, i) => [
             String(baseNs + BigInt((10 + i) * 1_000_000_000)),

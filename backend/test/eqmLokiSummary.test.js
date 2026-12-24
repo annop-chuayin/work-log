@@ -154,7 +154,7 @@ describe('EQM Loki Daily Summary', () => {
     addDailyLogNote({
       log_date: '2026-11-28',
       message: 'ตรวจสอบ Pledge::save เรียบร้อยแล้ว',
-      created_by: 'Annop',
+      created_by: 'Admin',
     });
     const notes = listDailyLogNotes('2026-11-28');
     assert.equal(notes.length, 1);
@@ -173,7 +173,7 @@ describe('EQM Loki Daily Summary', () => {
             memory_usage_mb: 14,
             response_size_byte: 4096,
             user_id: 'emp01',
-            client_ip: '192.168.1.10',
+            client_ip: '192.0.2.10',
             trace_id: 'tr-100',
           },
         ]),

@@ -15,7 +15,10 @@ const DEFAULT_FETCH_LIMIT = 120;
 export const ALERT_ENRICHMENT_RULES = [
   {
     id: 'server_os_error_logs',
-    ruleUids: ['ag6t44qj9yqkgb'],
+    ruleUids: String(process.env.GRAFANA_OS_ERROR_RULE_UIDS || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean),
     alertNames: ['Server OS Error Logs'],
     baseMatchers: [{ key: 'job', op: '=', value: 'os-logs' }],
     defaultMatchers: [{ key: 'level', op: '=~', value: 'err|crit|alert|emerg' }],

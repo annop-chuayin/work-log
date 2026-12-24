@@ -1,21 +1,32 @@
-import { initializeApp } from 'firebase/app';
+import { getApp, getApps, initializeApp, type FirebaseApp } from 'firebase/app';
 import { getMessaging, getToken, isSupported, onMessage } from 'firebase/messaging';
 import { api } from '../api/client';
 
-const firebaseConfig = {
-  apiKey: 'AIzaSyAuZvQBoqS6KL6aPQWqU5CMwCltb767nhY',
-  authDomain: 'work-log-6c0f6.firebaseapp.com',
-  projectId: 'work-log-6c0f6',
-  storageBucket: 'work-log-6c0f6.firebasestorage.app',
-  messagingSenderId: '1065319056480',
-  appId: '1:1065319056480:web:3d0f2abdcffab938c4af05',
-  measurementId: 'G-QJYL5XBY0F',
-};
+interface LoadedFcmRuntime {
+  configured: boolean;
+  app: FirebaseApp | null;
+  vapidKey: string;
+}
 
-const VAPID_PUBLIC_KEY =
-  'BIcXmji-ibDgN98x-tUWwvvDRXylgqkaFjndgjMsek2vkSOeEkn194seF8oEe9C6mzI4WD9KJU5St1Jlk6fcVEw';
+let cachedRuntimePromise: Promise<LoadedFcmRuntime> | null = null;
 
-const app = initializeApp(firebaseConfig);
+async function loadFirebaseRuntime(): Promise<LoadedFcmRuntime> {
+  if (!cachedRuntimePromise) {
+    cachedRuntimePromise = (async () => {
+      try {
+        const res = await api.getFcmWebConfig();
+        if (!res.configured || !res.firebase_config || !res.vapid_public_key) {
+          return { configured: false, app: null, vapidKey: '' };
+        }
+        const app = getApps().length > 0 ? getApp() : initializeApp(res.firebase_config);
+        return { configured: true, app, vapidKey: res.vapid_public_key };
+      } catch {
+        return { configured: false, app: null, vapidKey: '' };
+      }
+    })();
+  }
+  return cachedRuntimePromise;
+}
 
 export function isDesktopBrowser(): boolean {
   if (typeof window === 'undefined') return false;
@@ -60,6 +71,15 @@ export async function requestAndRegisterFcmToken(): Promise<{ ok: boolean; messa
     };
   }
 
+  const runtime = await loadFirebaseRuntime();
+  if (!runtime.configured || !runtime.app || !runtime.vapidKey) {
+    return {
+      ok: false,
+      message:
+        'เซิร์ฟเวอร์ยังไม่ได้ตั้งค่า Firebase Web Push (FIREBASE_WEB_CONFIG_JSON และ FIREBASE_VAPID_PUBLIC_KEY)',
+    };
+  }
+
   const supported = await isSupported().catch(() => false);
   if (!supported) {
     return {
@@ -79,9 +99,9 @@ export async function requestAndRegisterFcmToken(): Promise<{ ok: boolean; messa
   const registration = await navigator.serviceWorker.register('./sw.js');
   await navigator.serviceWorker.ready;
 
-  const messaging = getMessaging(app);
+  const messaging = getMessaging(runtime.app);
   const token = await getToken(messaging, {
-    vapidKey: VAPID_PUBLIC_KEY,
+    vapidKey: runtime.vapidKey,
     serviceWorkerRegistration: registration,
   });
 
@@ -99,15 +119,18 @@ export async function syncDesktopFcmTokenIfGranted(): Promise<void> {
   if (!('serviceWorker' in navigator)) return;
 
   try {
+    const runtime = await loadFirebaseRuntime();
+    if (!runtime.configured || !runtime.app || !runtime.vapidKey) return;
+
     const supported = await isSupported().catch(() => false);
     if (!supported) return;
 
     const registration = await navigator.serviceWorker.register('./sw.js');
     await navigator.serviceWorker.ready;
 
-    const messaging = getMessaging(app);
+    const messaging = getMessaging(runtime.app);
     const token = await getToken(messaging, {
-      vapidKey: VAPID_PUBLIC_KEY,
+      vapidKey: runtime.vapidKey,
       serviceWorkerRegistration: registration,
     });
 
@@ -145,7 +168,6 @@ export function showDesktopForegroundNotification(options: {
       options.onOpen?.(notifId);
     };
   } catch {
-    // Fallback to Service Worker notification if window Notification constructor is blocked
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.ready
         .then((registration) =>
@@ -168,9 +190,11 @@ export function showDesktopForegroundNotification(options: {
 export async function listenForegroundMessages(
   onReceive: (payload: { title?: string; body?: string; data?: Record<string, string> }) => void
 ): Promise<() => void> {
+  const runtime = await loadFirebaseRuntime();
+  if (!runtime.configured || !runtime.app) return () => {};
   const supported = await isSupported().catch(() => false);
   if (!supported) return () => {};
-  const messaging = getMessaging(app);
+  const messaging = getMessaging(runtime.app);
   return onMessage(messaging, (payload) => {
     onReceive({
       title: payload.notification?.title,

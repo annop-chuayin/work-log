@@ -145,7 +145,7 @@ export const QuickGuideModal: React.FC<QuickGuideModalProps> = ({
                   </li>
                   <li className="p-2 rounded-lg bg-white border border-slate-200">
                     <span className="font-medium text-slate-800">ระบุวันที่ย้อนหลัง:</span>{' '}
-                    &ldquo;บันทึกงานเมื่อวาน: อัปเดตเอกสารคู่มือลูกค้า โปรเจกต์ SCMS&rdquo;
+                    &ldquo;บันทึกงานเมื่อวาน: อัปเดตเอกสารคู่มือลูกค้า โปรเจกต์ Backend API&rdquo;
                   </li>
                   <li className="p-2 rounded-lg bg-white border border-slate-200">
                     <span className="font-medium text-slate-800">ถามสรุปข้อมูล:</span>{' '}
