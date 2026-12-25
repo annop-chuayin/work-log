@@ -52,11 +52,16 @@ export function resolvePublicBaseUrl(request) {
   const rawHost = String(request?.headers?.['x-forwarded-host'] || request?.headers?.host || '')
     .split(',')[0]
     .trim();
+  const rawPrefix = String(request?.headers?.['x-forwarded-prefix'] || '')
+    .split(',')[0]
+    .trim()
+    .replace(/\/+$/, '');
+  const prefix = rawPrefix ? (rawPrefix.startsWith('/') ? rawPrefix : `/${rawPrefix}`) : '';
 
   if (rawHost) {
-    return `${rawProto || 'https'}://${rawHost}`;
+    return `${rawProto || 'https'}://${rawHost}${prefix}`;
   }
-  return `http://localhost:${env.port}`;
+  return `http://localhost:${env.port}${prefix}`;
 }
 
 function computeImageSignature(imageId, exp) {
