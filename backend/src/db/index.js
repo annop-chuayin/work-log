@@ -378,6 +378,21 @@ export async function initDatabase(connectionString = env.databaseUrl, options =
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+
+    CREATE TABLE IF NOT EXISTS weekly_report_images (
+      id SERIAL PRIMARY KEY,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      week_start VARCHAR(10) NOT NULL,
+      week_end VARCHAR(10) NOT NULL,
+      is_polished BOOLEAN NOT NULL DEFAULT TRUE,
+      mime_type VARCHAR(64) NOT NULL DEFAULT 'image/png',
+      file_size INTEGER NOT NULL DEFAULT 0,
+      image_data BYTEA NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      UNIQUE(user_id, week_start)
+    );
+    CREATE INDEX IF NOT EXISTS idx_weekly_report_images_user_week ON weekly_report_images(user_id, week_start DESC);
   `);
 
   // Bootstrap initial admin user if users table is empty

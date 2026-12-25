@@ -21,6 +21,7 @@ import { notificationRoutes } from './routes/notifications.js';
 import { webhookRoutes } from './routes/webhooks.js';
 import { leaveRoutes } from './routes/leaves.js';
 import { settingsRoutes } from './routes/settings.js';
+import { automationRoutes } from './routes/automation.js';
 
 const PUBLIC_API_PATHS = new Set([
   '/api/health',
@@ -28,6 +29,7 @@ const PUBLIC_API_PATHS = new Set([
   '/api/auth/logout',
   '/api/webhooks/notify',
   '/api/webhooks/grafana',
+  '/api/automation/weekly-report/latest',
 ]);
 
 export async function buildApp(options = {}) {
@@ -55,6 +57,7 @@ export async function buildApp(options = {}) {
     if (!urlPath.startsWith('/api/')) return;
     if (PUBLIC_API_PATHS.has(urlPath)) return;
     if (urlPath.startsWith('/api/ai-proxy/')) return;
+    if (urlPath.startsWith('/api/automation/weekly-report/images/')) return;
 
     const token = extractTokenFromRequest(request);
     const session = await validateAndSlideSession(token, reply);
@@ -94,6 +97,7 @@ export async function buildApp(options = {}) {
   await fastify.register(webhookRoutes, { aiClient: options.aiClient });
   await fastify.register(leaveRoutes);
   await fastify.register(settingsRoutes);
+  await fastify.register(automationRoutes);
 
   const staticDir = options.staticDir || env.staticDir;
   if (fs.existsSync(staticDir)) {

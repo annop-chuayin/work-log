@@ -386,6 +386,16 @@ export const WeeklyOverviewView: React.FC<WeeklyOverviewViewProps> = ({
   const [draftDays, setDraftDays] = useState<PolishedDay[]>([]);
   const [savingDraft, setSavingDraft] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
+  const [queuedImage, setQueuedImage] = useState<{
+    id: number;
+    week_start: string;
+    week_end: string;
+    is_polished: boolean;
+    file_size: number;
+    updated_at: string;
+  } | null>(null);
+  const [queueUploading, setQueueUploading] = useState(false);
+  const [queueNotice, setQueueNotice] = useState('');
 
   const polishedReport = data?.polished_report || null;
 
@@ -410,6 +420,26 @@ export const WeeklyOverviewView: React.FC<WeeklyOverviewViewProps> = ({
       setHiddenIds(new Set());
     }
   }, [data?.week_start, data?.include_sunday, projectId, data?.polished_report?.id]);
+
+  useEffect(() => {
+    setQueueNotice('');
+    if (!data?.week_start) {
+      setQueuedImage(null);
+      return;
+    }
+    let cancelled = false;
+    api
+      .getWeeklyAutomationImageStatus(data.week_start)
+      .then((res) => {
+        if (!cancelled) setQueuedImage(res.image || null);
+      })
+      .catch(() => {
+        if (!cancelled) setQueuedImage(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [data?.week_start]);
 
   const today = todayIso();
 
@@ -641,25 +671,73 @@ export const WeeklyOverviewView: React.FC<WeeklyOverviewViewProps> = ({
     );
   };
 
+  const blobToDataUrl = (blob: Blob): Promise<string> =>
+    new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onloadend = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error('ไม่สามารถอ่านไฟล์รูปภาพเพื่ออัปโหลดได้'));
+      reader.readAsDataURL(blob);
+    });
+
   const handleExportPng = async () => {
     if (!data) return;
     setExportError('');
+    setQueueNotice('');
     setExporting(true);
     try {
-      await exportWeeklyReportPng({
+      const isPolishedExport = viewMode === 'polished' && Boolean(polishedReport);
+      const blob = await exportWeeklyReportPng({
         data,
         hiddenIds,
         compactMode,
         showSpanItems: autoSpan,
         includeDigestInImage,
         projectFilterName,
-        polishedReport: viewMode === 'polished' ? polishedReport : null,
+        polishedReport: isPolishedExport ? polishedReport : null,
         showLeaves,
       });
+
+      if (isPolishedExport && blob) {
+        setQueueUploading(true);
+        try {
+          const imageBase64 = await blobToDataUrl(blob);
+          const uploaded = await api.uploadWeeklyAutomationImage({
+            week_start: data.week_start,
+            week_end: data.week_end,
+            is_polished: true,
+            image_base64: imageBase64,
+          });
+          setQueuedImage(uploaded.image);
+          setQueueNotice('บันทึกรูปลงเครื่องและอัปโหลดขึ้นคิวส่ง LINE อัตโนมัติเรียบร้อยแล้ว');
+        } catch (uploadErr) {
+          setExportError(
+            uploadErr instanceof Error
+              ? `ดาวน์โหลดรูปแล้ว แต่อัปโหลดขึ้นคิวส่งไม่สำเร็จ: ${uploadErr.message}`
+              : 'ดาวน์โหลดรูปแล้ว แต่อัปโหลดขึ้นคิวส่งไม่สำเร็จ'
+          );
+        } finally {
+          setQueueUploading(false);
+        }
+      }
     } catch (err) {
       setExportError(err instanceof Error ? err.message : 'ส่งออกรูปภาพไม่สำเร็จ');
     } finally {
       setExporting(false);
+    }
+  };
+
+  const handleClearQueuedImage = async () => {
+    if (!data?.week_start) return;
+    setQueueUploading(true);
+    setQueueNotice('');
+    try {
+      await api.deleteWeeklyAutomationImage(data.week_start);
+      setQueuedImage(null);
+      setQueueNotice('ลบรูปออกจากคิวส่งอัตโนมัติแล้ว (ระบบจะส่งเฉพาะข้อความ)');
+    } catch (err) {
+      setExportError(err instanceof Error ? err.message : 'ลบรูปออกจากคิวไม่สำเร็จ');
+    } finally {
+      setQueueUploading(false);
     }
   };
 
@@ -906,6 +984,46 @@ export const WeeklyOverviewView: React.FC<WeeklyOverviewViewProps> = ({
                   </div>
                 )}
               </div>
+            )}
+          </div>
+        )}
+
+        {(queuedImage || (viewMode === 'polished' && polishedReport) || queueNotice) && (
+          <div
+            className={`rounded-xl border px-3 py-2 text-xs flex flex-wrap items-center justify-between gap-2 ${
+              queuedImage
+                ? 'bg-emerald-50/80 border-emerald-200 text-emerald-900'
+                : 'bg-slate-50 border-slate-200 text-slate-600'
+            }`}
+          >
+            <div className="flex items-center gap-1.5 min-w-0">
+              <Check
+                className={`w-3.5 h-3.5 shrink-0 ${
+                  queuedImage ? 'text-emerald-600' : 'text-slate-400'
+                }`}
+              />
+              <span className="leading-snug">
+                {queueNotice
+                  ? queueNotice
+                  : queuedImage
+                    ? `รูปฉบับเกลาพร้อมส่งอัตโนมัติแล้ว (อัปเดต ${new Date(
+                        queuedImage.updated_at
+                      ).toLocaleTimeString('th-TH', {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })} น. · ${Math.max(1, Math.round(queuedImage.file_size / 1024))} KB)`
+                    : 'กด "บันทึกรูป (ฉบับ AI)" เพื่อดาวน์โหลดและอัปโหลดขึ้นคิวส่ง LINE อัตโนมัติพร้อมกัน (หากไม่มีรูป ระบบจะส่งเฉพาะข้อความ)'}
+              </span>
+            </div>
+            {queuedImage && (
+              <button
+                type="button"
+                disabled={queueUploading}
+                onClick={handleClearQueuedImage}
+                className="px-2 py-1 rounded-md border border-emerald-300 bg-white hover:bg-rose-50 hover:border-rose-200 hover:text-rose-700 text-[11px] font-medium text-emerald-800 shrink-0 transition disabled:opacity-50"
+              >
+                {queueUploading ? 'กำลังลบ...' : 'ล้างรูปคิวส่ง'}
+              </button>
             )}
           </div>
         )}

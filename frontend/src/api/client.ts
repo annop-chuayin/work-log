@@ -639,4 +639,42 @@ export const api = {
         body: JSON.stringify(date ? { date } : {}),
       }
     ),
+
+  // Weekly Report Automation Queue (LINE / UI Automation)
+  getWeeklyAutomationImageStatus: (week_start: string) =>
+    request<{
+      image: {
+        id: number;
+        week_start: string;
+        week_end: string;
+        is_polished: boolean;
+        file_size: number;
+        updated_at: string;
+      } | null;
+    }>(`/api/automation/weekly-report/image?week_start=${encodeURIComponent(week_start)}`),
+  uploadWeeklyAutomationImage: (payload: {
+    week_start: string;
+    week_end: string;
+    is_polished: boolean;
+    image_base64: string;
+  }) =>
+    request<{
+      ok: boolean;
+      image: {
+        id: number;
+        week_start: string;
+        week_end: string;
+        is_polished: boolean;
+        file_size: number;
+        updated_at: string;
+      };
+    }>('/api/automation/weekly-report/image', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteWeeklyAutomationImage: (week_start: string) =>
+    request<{ ok: boolean; deleted: boolean }>(
+      `/api/automation/weekly-report/image?week_start=${encodeURIComponent(week_start)}`,
+      { method: 'DELETE' }
+    ),
 };

@@ -349,7 +349,7 @@ function prioritizeCompactItems(items: CalendarWorkItem[]): {
   };
 }
 
-export async function exportWeeklyReportPng(options: ExportWeeklyReportOptions): Promise<void> {
+export async function exportWeeklyReportPng(options: ExportWeeklyReportOptions): Promise<Blob> {
   const {
     data,
     hiddenIds,
@@ -1097,4 +1097,5 @@ export async function exportWeeklyReportPng(options: ExportWeeklyReportOptions):
   a.click();
   document.body.removeChild(a);
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return blob;
 }

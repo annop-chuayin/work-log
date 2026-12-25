@@ -96,7 +96,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
   const [newWhName, setNewWhName] = useState('');
   const [newRawWhKey, setNewRawWhKey] = useState<{ name: string; raw_key: string } | null>(null);
   const [copiedWh, setCopiedWh] = useState(false);
-  const [whSnippetTab, setWhSnippetTab] = useState<'curl' | 'node' | 'python' | 'grafana'>('curl');
+  const [whSnippetTab, setWhSnippetTab] = useState<'curl' | 'node' | 'python' | 'grafana' | 'weekly'>('curl');
   const [copiedWhId, setCopiedWhId] = useState<string>('');
   const [showWhGuide, setShowWhGuide] = useState(true);
   const [testingWh, setTestingWh] = useState(false);
@@ -663,12 +663,13 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
             const sampleKey = newRawWhKey?.raw_key || 'wl_wh_YOUR_WEBHOOK_KEY';
             const notifyUrl = `${origin}/api/webhooks/notify`;
             const grafanaUrl = `${origin}/api/webhooks/grafana`;
+            const weeklyAutomationUrl = `${origin}/api/automation/weekly-report/latest`;
             const copyText = async (id: string, value: string) => {
               await navigator.clipboard.writeText(value);
               setCopiedWhId(id);
               setTimeout(() => setCopiedWhId(''), 1800);
             };
-            const snippets: Record<'curl' | 'node' | 'python' | 'grafana', { label: string; code: string }> = {
+            const snippets: Record<'curl' | 'node' | 'python' | 'grafana' | 'weekly', { label: string; code: string }> = {
               curl: {
                 label: 'cURL',
                 code: `curl -X POST "${notifyUrl}" \
@@ -715,6 +716,18 @@ HTTP Method: POST
 # (หรือใส่ Header แทน query ?key=)
 # Header Name: X-Webhook-Key
 # Header Value: ${sampleKey}`,
+              },
+              weekly: {
+                label: 'LINE Auto',
+                code: `# ดึงข้อความสรุปรายสัปดาห์ + รูปฉบับเกลาล่าสุด (ถ้ามี)
+curl -X GET "${weeklyAutomationUrl}" \
+  -H "X-API-Key: ${sampleKey}"
+
+# ตัวอย่าง JSON ที่ตอบกลับ:
+# {
+#   "message": "📊 สรุปความคืบหน้าประจำสัปดาห์...",
+#   "images": ["${origin}/api/automation/weekly-report/images/1.png?exp=...&sig=..."]
+# }`,
               },
             };
 
@@ -765,7 +778,7 @@ HTTP Method: POST
                       ทดสอบส่งแจ้งเตือน
                     </button>
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px]">
                     <div className="p-2.5 rounded-lg bg-white/90 border border-indigo-100">
                       <span className="font-semibold text-slate-800 block">1. แจ้งเตือนทั่วไป (Notify)</span>
                       <span className="text-slate-600">
@@ -776,6 +789,12 @@ HTTP Method: POST
                       <span className="font-semibold text-slate-800 block">2. Grafana Alert + AI วิเคราะห์</span>
                       <span className="text-slate-600">
                         ส่ง Alert จาก Grafana เข้ามา ระบบจะใช้ Gemini Key ของคุณสรุปความเสี่ยงและวิธีแก้ให้ทันที
+                      </span>
+                    </div>
+                    <div className="p-2.5 rounded-lg bg-white/90 border border-indigo-100">
+                      <span className="font-semibold text-slate-800 block">3. ดึงสรุปรายสัปดาห์ (UI Automation)</span>
+                      <span className="text-slate-600">
+                        ให้สคริปต์ดึงข้อความสรุป + ลิงก์รูปฉบับเกลาของสัปดาห์นี้เป็น JSON ไปส่งต่อเข้า LINE
                       </span>
                     </div>
                   </div>
@@ -929,12 +948,25 @@ HTTP Method: POST
                             {copiedWhId === 'ep-grafana' ? 'คัดลอกแล้ว' : 'Copy'}
                           </button>
                         </div>
+                        <div className="flex items-center justify-between gap-2 bg-white px-2.5 py-1.5 rounded-lg border border-slate-200">
+                          <div className="min-w-0">
+                            <span className="text-[10px] font-semibold text-emerald-600 uppercase block">Weekly Report Automation (GET)</span>
+                            <code className="text-[11px] font-mono text-slate-700 break-all">{weeklyAutomationUrl}</code>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => copyText('ep-weekly', weeklyAutomationUrl)}
+                            className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-[11px] font-medium text-slate-700 shrink-0"
+                          >
+                            {copiedWhId === 'ep-weekly' ? 'คัดลอกแล้ว' : 'Copy'}
+                          </button>
+                        </div>
                       </div>
 
                       <div className="space-y-1.5">
                         <div className="flex items-center justify-between gap-2 flex-wrap">
                           <div className="flex items-center gap-1 overflow-x-auto">
-                            {(['curl', 'node', 'python', 'grafana'] as const).map((t) => (
+                            {(['curl', 'node', 'python', 'grafana', 'weekly'] as const).map((t) => (
                               <button
                                 key={t}
                                 type="button"
