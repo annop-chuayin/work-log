@@ -1,4 +1,4 @@
-const CACHE_NAME = 'worklog-hub-v5';
+const CACHE_NAME = 'worklog-hub-v6';
 const STATIC_ASSETS = [
   './',
   './index.html',
@@ -25,16 +25,22 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('push', (event) => {
-  if (!event.data) return;
   let payload = {};
-  try {
-    payload = event.data.json();
-  } catch {
-    payload = { notification: { title: 'Worklog Hub', body: event.data.text() } };
+  if (event.data) {
+    try {
+      payload = event.data.json();
+    } catch {
+      try {
+        payload = { notification: { title: 'Worklog Hub', body: event.data.text() } };
+      } catch {
+        payload = {};
+      }
+    }
   }
 
+  // Always show a visible notification on push to prevent iOS WebKit's 3-strikes revocation
   const title = payload.notification?.title || payload.data?.title || 'Worklog Hub';
-  const body = payload.notification?.body || payload.data?.body || '';
+  const body = payload.notification?.body || payload.data?.body || 'มีการแจ้งเตือนใหม่';
   const targetUrl = payload.data?.url || payload.fcmOptions?.link || './';
 
   event.waitUntil(
@@ -55,6 +61,16 @@ self.addEventListener('push', (event) => {
         }
       }),
     ])
+  );
+});
+
+self.addEventListener('pushsubscriptionchange', (event) => {
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+      for (const client of clientList) {
+        client.postMessage({ type: 'PUSH_SUBSCRIPTION_CHANGED' });
+      }
+    })
   );
 });
 

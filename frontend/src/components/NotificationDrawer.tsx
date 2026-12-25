@@ -21,6 +21,7 @@ interface NotificationDrawerProps {
   open: boolean;
   notifications: AppNotification[];
   unreadCount: number;
+  registeredDevices?: number;
   initialExpandedId?: number | null;
   onClose: () => void;
   onRefresh: () => Promise<void>;
@@ -42,6 +43,7 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
   open,
   notifications,
   unreadCount,
+  registeredDevices = 0,
   initialExpandedId = null,
   onClose,
   onRefresh,
@@ -173,6 +175,9 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
       if ('Notification' in window) {
         setPermissionState(Notification.permission);
       }
+      if (res.ok) {
+        await onRefresh();
+      }
     } catch (err) {
       setPushNotice({
         ok: false,
@@ -189,6 +194,8 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
   };
 
   const isGranted = permissionState === 'granted';
+  const isPushActive = isGranted && registeredDevices > 0;
+  const needsResync = isGranted && registeredDevices === 0;
   const showDesktopPrompt = isDesktopBrowser() && !isGranted;
 
   return (
@@ -201,7 +208,11 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
               <h2 className="text-base font-semibold text-slate-900">
                 การแจ้งเตือน {unreadCount > 0 ? `(${unreadCount})` : ''}
               </h2>
-              <p className="text-[11px] text-slate-500">สรุปงานประจำสัปดาห์และประกาศจากระบบ</p>
+              <p className="text-[11px] text-slate-500">
+                สรุปงานประจำสัปดาห์และประกาศจากระบบ
+                {isPushActive && ` · เชื่อมต่อแล้ว ${registeredDevices} เครื่อง`}
+                {needsResync && ' · ยังไม่พบอุปกรณ์ที่ซิงก์'}
+              </p>
             </div>
           </div>
 
@@ -211,14 +222,18 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
               disabled={pushLoading}
               onClick={handleEnablePush}
               title={
-                isGranted
-                  ? 'เปิดรับแจ้งเตือนแล้ว (คลิกเพื่ออัปเดตสิทธิ์อุปกรณ์นี้)'
-                  : 'ยังไม่ได้เปิดแจ้งเตือน (คลิกเพื่อขออนุญาตอุปกรณ์นี้)'
+                isPushActive
+                  ? `เปิดรับแจ้งเตือนแล้ว (${registeredDevices} อุปกรณ์ — คลิกเพื่อซิงก์อุปกรณ์นี้ใหม่)`
+                  : needsResync
+                    ? 'สิทธิ์แจ้งเตือนเปิดอยู่ แต่ยังไม่ได้ซิงก์กับเซิร์ฟเวอร์ (คลิกเพื่อซิงก์อุปกรณ์นี้)'
+                    : 'ยังไม่ได้เปิดแจ้งเตือน (คลิกเพื่อขออนุญาตอุปกรณ์นี้)'
               }
               className={`p-1.5 rounded-lg border transition ${
-                isGranted
+                isPushActive
                   ? 'bg-emerald-50 border-emerald-200 text-emerald-600 hover:bg-emerald-100'
-                  : 'bg-rose-50 border-rose-200 text-rose-600 hover:bg-rose-100'
+                  : needsResync
+                    ? 'bg-amber-50 border-amber-300 text-amber-700 hover:bg-amber-100'
+                    : 'bg-rose-50 border-rose-200 text-rose-600 hover:bg-rose-100'
               }`}
             >
               {pushLoading ? (
@@ -323,6 +338,22 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
                 {pushLoading ? 'กำลังเปิด...' : 'เปิดแจ้งเตือน'}
               </button>
             )}
+          </div>
+        )}
+
+        {needsResync && !pushNotice && (
+          <div className="mx-4 mt-3 p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-center justify-between gap-2 shrink-0">
+            <span>
+              สิทธิ์แจ้งเตือนเปิดอยู่ แต่เซิร์ฟเวอร์ยังไม่พบอุปกรณ์ที่ซิงก์ไว้ (Token อาจหมดอายุหลังอัปเดต)
+            </span>
+            <button
+              type="button"
+              disabled={pushLoading}
+              onClick={handleEnablePush}
+              className="px-2.5 py-1 rounded-md bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white font-medium shrink-0 transition"
+            >
+              {pushLoading ? 'กำลังซิงก์...' : 'ซิงก์อุปกรณ์นี้'}
+            </button>
           </div>
         )}
 

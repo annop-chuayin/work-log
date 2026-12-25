@@ -15,7 +15,7 @@ import {
   isDesktopBrowser,
   listenForegroundMessages,
   showDesktopForegroundNotification,
-  syncDesktopFcmTokenIfGranted,
+  syncFcmTokenIfGranted,
 } from './lib/firebase';
 
 type Tab = 'dashboard' | 'analytics' | 'ai-usage' | 'repositories' | 'projects' | 'settings';
@@ -28,6 +28,7 @@ export function App() {
   const [notifOpen, setNotifOpen] = useState(false);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [registeredDevices, setRegisteredDevices] = useState(0);
   const [initialNotifId, setInitialNotifId] = useState<number | null>(null);
 
   const lastSyncAtRef = useRef<number>(0);
@@ -38,6 +39,7 @@ export function App() {
       const res = await api.listNotifications(30);
       setNotifications(res.items);
       setUnreadCount(res.unread_count);
+      setRegisteredDevices(res.registered_devices ?? 0);
     } catch {
       // Ignore background notification fetch errors
     }
@@ -79,9 +81,12 @@ export function App() {
     }
 
     const desktop = isDesktopBrowser();
-    if (desktop) {
-      syncDesktopFcmTokenIfGranted();
-    }
+    const syncPushToken = (force = false) => {
+      syncFcmTokenIfGranted({ force }).then((synced) => {
+        if (synced) loadNotifications();
+      });
+    };
+    syncPushToken(true);
 
     let unsubscribe = () => {};
     listenForegroundMessages((payload) => {
@@ -105,6 +110,8 @@ export function App() {
       if (!msg || typeof msg !== 'object') return;
       if (msg.type === 'FCM_PUSH_RECEIVED') {
         loadNotifications();
+      } else if (msg.type === 'PUSH_SUBSCRIPTION_CHANGED') {
+        syncPushToken(true);
       } else if (msg.type === 'OPEN_NOTIFICATION') {
         const rawId = msg.notificationId;
         const notifId = rawId && /^\d+$/.test(String(rawId)) ? Number(rawId) : null;
@@ -117,8 +124,11 @@ export function App() {
     }
 
     const handleVisibilityChange = () => {
-      if (document.visibilityState === 'visible' && Date.now() - lastSyncAtRef.current > 30_000) {
-        loadNotifications();
+      if (document.visibilityState === 'visible') {
+        syncPushToken(false);
+        if (Date.now() - lastSyncAtRef.current > 30_000) {
+          loadNotifications();
+        }
       }
     };
     document.addEventListener('visibilitychange', handleVisibilityChange);
@@ -137,6 +147,7 @@ export function App() {
     setUser(null);
     setNotifications([]);
     setUnreadCount(0);
+    setRegisteredDevices(0);
   };
 
   if (!authChecked) {
@@ -300,6 +311,7 @@ export function App() {
         open={notifOpen}
         notifications={notifications}
         unreadCount={unreadCount}
+        registeredDevices={registeredDevices}
         initialExpandedId={initialNotifId}
         onClose={() => setNotifOpen(false)}
         onRefresh={loadNotifications}

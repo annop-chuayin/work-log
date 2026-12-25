@@ -9,6 +9,8 @@ interface LoadedFcmRuntime {
 }
 
 let cachedRuntimePromise: Promise<LoadedFcmRuntime> | null = null;
+let lastTokenSyncAt = 0;
+const TOKEN_SYNC_COOLDOWN_MS = 5 * 60 * 1000;
 
 async function loadFirebaseRuntime(): Promise<LoadedFcmRuntime> {
   if (!cachedRuntimePromise) {
@@ -16,11 +18,13 @@ async function loadFirebaseRuntime(): Promise<LoadedFcmRuntime> {
       try {
         const res = await api.getFcmWebConfig();
         if (!res.configured || !res.firebase_config || !res.vapid_public_key) {
+          cachedRuntimePromise = null;
           return { configured: false, app: null, vapidKey: '' };
         }
         const app = getApps().length > 0 ? getApp() : initializeApp(res.firebase_config);
         return { configured: true, app, vapidKey: res.vapid_public_key };
       } catch {
+        cachedRuntimePromise = null;
         return { configured: false, app: null, vapidKey: '' };
       }
     })();
@@ -110,20 +114,27 @@ export async function requestAndRegisterFcmToken(): Promise<{ ok: boolean; messa
   }
 
   await api.registerFcmToken(token, detectDeviceLabel());
+  lastTokenSyncAt = Date.now();
   return { ok: true, message: 'เปิดรับการแจ้งเตือนบนอุปกรณ์นี้เรียบร้อยแล้ว' };
 }
 
-export async function syncDesktopFcmTokenIfGranted(): Promise<void> {
-  if (!isDesktopBrowser()) return;
-  if (!('Notification' in window) || Notification.permission !== 'granted') return;
-  if (!('serviceWorker' in navigator)) return;
+export async function syncFcmTokenIfGranted(options?: { force?: boolean }): Promise<boolean> {
+  if (typeof window === 'undefined') return false;
+  if (isIosBrowserWithoutPwa()) return false;
+  if (!('Notification' in window) || Notification.permission !== 'granted') return false;
+  if (!('serviceWorker' in navigator)) return false;
+
+  const now = Date.now();
+  if (!options?.force && now - lastTokenSyncAt < TOKEN_SYNC_COOLDOWN_MS) {
+    return false;
+  }
 
   try {
     const runtime = await loadFirebaseRuntime();
-    if (!runtime.configured || !runtime.app || !runtime.vapidKey) return;
+    if (!runtime.configured || !runtime.app || !runtime.vapidKey) return false;
 
     const supported = await isSupported().catch(() => false);
-    if (!supported) return;
+    if (!supported) return false;
 
     const registration = await navigator.serviceWorker.register('./sw.js');
     await navigator.serviceWorker.ready;
@@ -136,10 +147,18 @@ export async function syncDesktopFcmTokenIfGranted(): Promise<void> {
 
     if (token) {
       await api.registerFcmToken(token, detectDeviceLabel());
+      lastTokenSyncAt = Date.now();
+      return true;
     }
+    return false;
   } catch {
-    // Ignore background token sync errors on desktop
+    // Ignore background token sync errors (e.g. offline/transient wake-up)
+    return false;
   }
+}
+
+export async function syncDesktopFcmTokenIfGranted(): Promise<void> {
+  await syncFcmTokenIfGranted();
 }
 
 export function showDesktopForegroundNotification(options: {

@@ -181,6 +181,16 @@ export async function sendFcmPush(userId, { title, body, data = {} }) {
     Object.entries(data).map(([k, v]) => [k, String(v ?? '')])
   );
 
+  const webpush = {
+    headers: {
+      Urgency: 'high',
+      TTL: '86400',
+    },
+  };
+  if (typeof stringData.url === 'string' && /^https:\/\//i.test(stringData.url)) {
+    webpush.fcmOptions = { link: stringData.url };
+  }
+
   try {
     const res = await messaging.sendEachForMulticast({
       tokens,
@@ -189,16 +199,17 @@ export async function sendFcmPush(userId, { title, body, data = {} }) {
         body: buildPreviewText(body, 140),
       },
       data: stringData,
-      webpush: {
-        headers: { Urgency: 'high' },
-        fcmOptions: { link: stringData.url || './' },
-      },
+      webpush,
     });
 
     const invalidTokens = [];
     res.responses.forEach((resp, idx) => {
       if (!resp.success) {
-        const code = resp.error?.code || '';
+        const code = resp.error?.code || 'unknown';
+        const msg = resp.error?.message || '';
+        console.warn(
+          `[fcm] Send failed for user=${uid} token=${tokens[idx].slice(0, 12)}... code=${code}${msg ? ` (${msg})` : ''}`
+        );
         if (
           code === 'messaging/registration-token-not-registered' ||
           code === 'messaging/invalid-registration-token'
@@ -209,6 +220,9 @@ export async function sendFcmPush(userId, { title, body, data = {} }) {
     });
 
     if (invalidTokens.length > 0) {
+      console.warn(
+        `[fcm] Removing ${invalidTokens.length} expired/invalid FCM token(s) for user=${uid}`
+      );
       await query('DELETE FROM fcm_tokens WHERE user_id = $1 AND token = ANY($2::text[])', [
         uid,
         invalidTokens,
@@ -222,6 +236,7 @@ export async function sendFcmPush(userId, { title, body, data = {} }) {
       error: null,
     };
   } catch (err) {
+    console.error(`[fcm] sendEachForMulticast error for user=${uid}:`, err);
     return {
       sent_count: 0,
       failed_count: tokens.length,
