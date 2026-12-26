@@ -1,4 +1,6 @@
-const CACHE_NAME = 'worklog-hub-v6';
+const CACHE_NAME = 'worklog-hub-v7';
+const PENDING_NOTIF_CACHE = 'worklog-hub-pending-notif';
+const PENDING_NOTIF_KEY = './__pending_notification__';
 const STATIC_ASSETS = [
   './',
   './index.html',
@@ -18,7 +20,11 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+      Promise.all(
+        keys
+          .filter((k) => k !== CACHE_NAME && k !== PENDING_NOTIF_CACHE)
+          .map((k) => caches.delete(k))
+      )
     )
   );
   self.clients.claim();
@@ -74,37 +80,76 @@ self.addEventListener('pushsubscriptionchange', (event) => {
   );
 });
 
+async function storePendingNotificationTap(notificationId) {
+  if (!notificationId) return;
+  try {
+    const cache = await caches.open(PENDING_NOTIF_CACHE);
+    const reqUrl = new URL(PENDING_NOTIF_KEY, self.registration.scope).href;
+    await cache.put(
+      reqUrl,
+      new Response(JSON.stringify({ notificationId: String(notificationId), ts: Date.now() }), {
+        headers: { 'Content-Type': 'application/json' },
+      })
+    );
+  } catch {
+    // Ignore cache storage errors
+  }
+}
+
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const rawUrl = event.notification.data?.url || './';
-  const notificationId = event.notification.data?.notification_id || null;
-  const targetUrl = new URL(rawUrl, self.registration.scope).href;
-  const ua = self.navigator?.userAgent || '';
-  const isMobile = /iPad|iPhone|iPod|Android/i.test(ua);
+  const targetUrlObj = new URL(rawUrl, self.registration.scope);
+  const notificationId =
+    event.notification.data?.notification_id ||
+    targetUrlObj.searchParams.get('notification') ||
+    null;
+  const targetUrl = targetUrlObj.href;
 
   event.waitUntil(
-    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
-      for (const client of clientList) {
-        if ('focus' in client) {
-          if (!isMobile) {
-            client.postMessage({
-              type: 'OPEN_NOTIFICATION',
-              notificationId,
-            });
-            return client.focus();
-          }
-          client.focus();
-          if ('navigate' in client) {
-            return client.navigate(targetUrl);
-          }
-          return client;
+    (async () => {
+      // Persist pending tap for iOS PWA wake-up / cold-start where postMessage or query params can be dropped
+      await storePendingNotificationTap(notificationId);
+
+      const clientList = await self.clients.matchAll({
+        type: 'window',
+        includeUncontrolled: true,
+      });
+
+      const sameOriginClients = clientList.filter((client) => {
+        try {
+          return new URL(client.url).origin === self.location.origin;
+        } catch {
+          return true;
         }
+      });
+
+      const targetClient =
+        sameOriginClients.find((c) => c.focused) ||
+        sameOriginClients.find((c) => c.visibilityState === 'visible') ||
+        sameOriginClients[0];
+
+      if (targetClient) {
+        if ('focus' in targetClient) {
+          await targetClient.focus().catch(() => {});
+        }
+        try {
+          targetClient.postMessage({
+            type: 'OPEN_NOTIFICATION',
+            notificationId,
+            url: targetUrl,
+          });
+        } catch {
+          // App will still consume pending notification via Cache Storage on visibilitychange
+        }
+        return targetClient;
       }
+
       if (self.clients.openWindow) {
         return self.clients.openWindow(targetUrl);
       }
       return undefined;
-    })
+    })()
   );
 });
 

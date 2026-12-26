@@ -60,10 +60,23 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
   );
 
   useEffect(() => {
-    if (initialExpandedId) {
-      setExpandedIds((prev) => new Set(prev).add(initialExpandedId));
+    if (!open || !initialExpandedId) return;
+    setExpandedIds((prev) => new Set(prev).add(initialExpandedId));
+
+    const targetItem = notifications.find((n) => n.id === initialExpandedId);
+    if (targetItem && !targetItem.is_read) {
+      api
+        .markNotificationRead(initialExpandedId)
+        .then(() => onRefresh())
+        .catch(() => {});
     }
-  }, [initialExpandedId]);
+
+    const timer = window.setTimeout(() => {
+      const el = document.querySelector(`[data-notif-id="${initialExpandedId}"]`);
+      el?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, [open, initialExpandedId, notifications.length]);
 
   useEffect(() => {
     if (open && typeof window !== 'undefined' && 'Notification' in window) {
@@ -389,6 +402,7 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
               return (
                 <div
                   key={item.id}
+                  data-notif-id={item.id}
                   className={`rounded-xl border p-3.5 space-y-2 transition ${
                     isSelected
                       ? 'bg-rose-50/40 border-rose-300'

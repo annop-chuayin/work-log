@@ -45,6 +45,17 @@ export function App() {
     }
   }, []);
 
+  const clearPendingNotificationCache = useCallback(async () => {
+    if (typeof window === 'undefined' || !('caches' in window)) return;
+    try {
+      const cache = await window.caches.open('worklog-hub-pending-notif');
+      const reqUrl = new URL('./__pending_notification__', window.location.href).href;
+      await cache.delete(reqUrl);
+    } catch {
+      // Ignore cache cleanup errors
+    }
+  }, []);
+
   const openNotificationFromPush = useCallback(
     (notificationId: number | null) => {
       if (notificationId && Number.isInteger(notificationId) && notificationId > 0) {
@@ -55,6 +66,26 @@ export function App() {
     },
     [loadNotifications]
   );
+
+  const consumePendingNotificationFromCache = useCallback(async () => {
+    if (typeof window === 'undefined' || !('caches' in window)) return;
+    try {
+      const cache = await window.caches.open('worklog-hub-pending-notif');
+      const reqUrl = new URL('./__pending_notification__', window.location.href).href;
+      const res = await cache.match(reqUrl);
+      if (!res) return;
+      await cache.delete(reqUrl);
+      const data = await res.json().catch(() => null);
+      if (!data || !data.notificationId) return;
+      // Ignore stale taps older than 60 seconds
+      if (typeof data.ts === 'number' && Date.now() - data.ts > 60_000) return;
+      const rawId = String(data.notificationId);
+      const notifId = /^\d+$/.test(rawId) ? Number(rawId) : null;
+      openNotificationFromPush(notifId);
+    } catch {
+      // Ignore cache read errors
+    }
+  }, [openNotificationFromPush]);
 
   useEffect(() => {
     api
@@ -78,6 +109,13 @@ export function App() {
     if (notifParam && /^\d+$/.test(notifParam)) {
       setInitialNotifId(Number(notifParam));
       setNotifOpen(true);
+      clearPendingNotificationCache();
+      params.delete('notification');
+      const nextSearch = params.toString();
+      const cleanUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
+      window.history.replaceState(null, '', cleanUrl);
+    } else {
+      consumePendingNotificationFromCache();
     }
 
     const desktop = isDesktopBrowser();
@@ -115,6 +153,7 @@ export function App() {
       } else if (msg.type === 'OPEN_NOTIFICATION') {
         const rawId = msg.notificationId;
         const notifId = rawId && /^\d+$/.test(String(rawId)) ? Number(rawId) : null;
+        clearPendingNotificationCache();
         openNotificationFromPush(notifId);
       }
     };
@@ -125,6 +164,7 @@ export function App() {
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
+        consumePendingNotificationFromCache();
         syncPushToken(false);
         if (Date.now() - lastSyncAtRef.current > 30_000) {
           loadNotifications();
@@ -140,7 +180,7 @@ export function App() {
       }
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [user, loadNotifications, openNotificationFromPush]);
+  }, [user, loadNotifications, openNotificationFromPush, clearPendingNotificationCache, consumePendingNotificationFromCache]);
 
   const handleLogout = async () => {
     await api.logout().catch(() => {});
