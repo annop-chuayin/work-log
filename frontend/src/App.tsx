@@ -49,7 +49,7 @@ export function App() {
     if (typeof window === 'undefined' || !('caches' in window)) return;
     try {
       const cache = await window.caches.open('worklog-hub-pending-notif');
-      const reqUrl = new URL('./__pending_notification__', window.location.href).href;
+      const reqUrl = new URL('/__worklog_pending_notification__', window.location.origin).href;
       await cache.delete(reqUrl);
     } catch {
       // Ignore cache cleanup errors
@@ -71,7 +71,7 @@ export function App() {
     if (typeof window === 'undefined' || !('caches' in window)) return;
     try {
       const cache = await window.caches.open('worklog-hub-pending-notif');
-      const reqUrl = new URL('./__pending_notification__', window.location.href).href;
+      const reqUrl = new URL('/__worklog_pending_notification__', window.location.origin).href;
       const res = await cache.match(reqUrl);
       if (!res) return;
       await cache.delete(reqUrl);
@@ -162,23 +162,64 @@ export function App() {
       navigator.serviceWorker.addEventListener('message', handleServiceWorkerMessage);
     }
 
+    let notifChannel: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== 'undefined') {
+      try {
+        notifChannel = new BroadcastChannel('worklog-notif-channel');
+        notifChannel.onmessage = (event: MessageEvent) => {
+          const msg = event.data;
+          if (msg && typeof msg === 'object' && msg.type === 'OPEN_NOTIFICATION') {
+            const rawId = msg.notificationId;
+            const notifId = rawId && /^\d+$/.test(String(rawId)) ? Number(rawId) : null;
+            clearPendingNotificationCache();
+            openNotificationFromPush(notifId);
+          }
+        };
+      } catch {
+        notifChannel = null;
+      }
+    }
+
+    let wakeCheckTimer: number | null = null;
+    const checkPendingOnWake = () => {
+      consumePendingNotificationFromCache();
+      if (wakeCheckTimer !== null) window.clearTimeout(wakeCheckTimer);
+      wakeCheckTimer = window.setTimeout(() => {
+        consumePendingNotificationFromCache();
+      }, 350);
+    };
+
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
-        consumePendingNotificationFromCache();
+        checkPendingOnWake();
         syncPushToken(false);
         if (Date.now() - lastSyncAtRef.current > 30_000) {
           loadNotifications();
         }
       }
     };
+    const handleWindowFocusOrShow = () => {
+      checkPendingOnWake();
+    };
+
     document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('focus', handleWindowFocusOrShow);
+    window.addEventListener('pageshow', handleWindowFocusOrShow);
 
     return () => {
       unsubscribe();
+      if (wakeCheckTimer !== null) window.clearTimeout(wakeCheckTimer);
+      if (notifChannel) {
+        try {
+          notifChannel.close();
+        } catch {}
+      }
       if ('serviceWorker' in navigator) {
         navigator.serviceWorker.removeEventListener('message', handleServiceWorkerMessage);
       }
       document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('focus', handleWindowFocusOrShow);
+      window.removeEventListener('pageshow', handleWindowFocusOrShow);
     };
   }, [user, loadNotifications, openNotificationFromPush, clearPendingNotificationCache, consumePendingNotificationFromCache]);
 

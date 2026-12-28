@@ -104,6 +104,11 @@ export async function buildApp(options = {}) {
     await fastify.register(fastifyStatic, {
       root: staticDir,
       prefix: '/',
+      setHeaders(res, filePath) {
+        if (filePath.endsWith('/sw.js') || filePath.endsWith('\\sw.js')) {
+          res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+        }
+      },
     });
 
     fastify.setNotFoundHandler((request, reply) => {

@@ -1,6 +1,7 @@
-const CACHE_NAME = 'worklog-hub-v7';
+const CACHE_NAME = 'worklog-hub-v8';
 const PENDING_NOTIF_CACHE = 'worklog-hub-pending-notif';
-const PENDING_NOTIF_KEY = './__pending_notification__';
+const PENDING_NOTIF_PATH = '/__worklog_pending_notification__';
+const NOTIF_CHANNEL_NAME = 'worklog-notif-channel';
 const STATIC_ASSETS = [
   './',
   './index.html',
@@ -84,7 +85,7 @@ async function storePendingNotificationTap(notificationId) {
   if (!notificationId) return;
   try {
     const cache = await caches.open(PENDING_NOTIF_CACHE);
-    const reqUrl = new URL(PENDING_NOTIF_KEY, self.registration.scope).href;
+    const reqUrl = new URL(PENDING_NOTIF_PATH, self.location.origin).href;
     await cache.put(
       reqUrl,
       new Response(JSON.stringify({ notificationId: String(notificationId), ts: Date.now() }), {
@@ -93,6 +94,22 @@ async function storePendingNotificationTap(notificationId) {
     );
   } catch {
     // Ignore cache storage errors
+  }
+}
+
+function broadcastOpenNotification(notificationId, targetUrl) {
+  try {
+    if (typeof BroadcastChannel !== 'undefined') {
+      const ch = new BroadcastChannel(NOTIF_CHANNEL_NAME);
+      ch.postMessage({
+        type: 'OPEN_NOTIFICATION',
+        notificationId,
+        url: targetUrl,
+      });
+      ch.close();
+    }
+  } catch {
+    // Ignore BroadcastChannel errors
   }
 }
 
@@ -106,16 +123,15 @@ self.addEventListener('notificationclick', (event) => {
     null;
   const targetUrl = targetUrlObj.href;
 
-  event.waitUntil(
-    (async () => {
-      // Persist pending tap for iOS PWA wake-up / cold-start where postMessage or query params can be dropped
-      await storePendingNotificationTap(notificationId);
+  // Start persisting immediately in parallel (do not block user-activation window on iOS)
+  const persistPromise = storePendingNotificationTap(notificationId);
 
-      const clientList = await self.clients.matchAll({
-        type: 'window',
-        includeUncontrolled: true,
-      });
-
+  const openOrFocusPromise = self.clients
+    .matchAll({
+      type: 'window',
+      includeUncontrolled: true,
+    })
+    .then(async (clientList) => {
       const sameOriginClients = clientList.filter((client) => {
         try {
           return new URL(client.url).origin === self.location.origin;
@@ -130,18 +146,28 @@ self.addEventListener('notificationclick', (event) => {
         sameOriginClients[0];
 
       if (targetClient) {
-        if ('focus' in targetClient) {
-          await targetClient.focus().catch(() => {});
-        }
+        // Send message via both postMessage and BroadcastChannel before & after focus for iOS PWA wake-up reliability
         try {
           targetClient.postMessage({
             type: 'OPEN_NOTIFICATION',
             notificationId,
             url: targetUrl,
           });
-        } catch {
-          // App will still consume pending notification via Cache Storage on visibilitychange
+        } catch {}
+        broadcastOpenNotification(notificationId, targetUrl);
+
+        if ('focus' in targetClient) {
+          await targetClient.focus().catch(() => {});
         }
+
+        try {
+          targetClient.postMessage({
+            type: 'OPEN_NOTIFICATION',
+            notificationId,
+            url: targetUrl,
+          });
+        } catch {}
+        broadcastOpenNotification(notificationId, targetUrl);
         return targetClient;
       }
 
@@ -149,8 +175,9 @@ self.addEventListener('notificationclick', (event) => {
         return self.clients.openWindow(targetUrl);
       }
       return undefined;
-    })()
-  );
+    });
+
+  event.waitUntil(Promise.all([persistPromise, openOrFocusPromise]));
 });
 
 self.addEventListener('fetch', (event) => {
