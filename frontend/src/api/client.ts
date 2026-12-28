@@ -4,6 +4,7 @@ import type {
   AiChatResponse,
   AiSummarizeResponse,
   AiUsageSummaryResponse,
+  FxRateInfo,
   AnalyticsOverview,
   AppNotification,
   Category,
@@ -394,6 +395,13 @@ export const api = {
   clearAiUsage: () =>
     request<{ cleared: boolean }>('/api/ai/usage', {
       method: 'DELETE',
+    }),
+  getFxRate: () => request<FxRateInfo>('/api/ai/fx-rate'),
+  refreshFxRate: () => request<FxRateInfo>('/api/ai/fx-rate/refresh', { method: 'POST' }),
+  updateFxMarkup: (markup_pct: number) =>
+    request<FxRateInfo>('/api/ai/fx-rate', {
+      method: 'PATCH',
+      body: JSON.stringify({ markup_pct }),
     }),
   listGatewayKeys: () =>
     request<{ items: AiGatewayKey[] }>('/api/ai-gateway/keys'),

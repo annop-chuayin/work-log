@@ -370,8 +370,19 @@ export interface AiUsageLogRow {
   created_at: string;
 }
 
+export interface FxRateInfo {
+  base_rate: number;
+  markup_pct: number;
+  effective_rate: number;
+  rate_date: string | null;
+  fetched_at: string | null;
+  source: string;
+  stale: boolean;
+}
+
 export interface AiUsageSummaryResponse {
   usd_to_thb_rate: number;
+  fx_rate?: FxRateInfo;
   kpis: {
     total_requests: number;
     success_requests: number;

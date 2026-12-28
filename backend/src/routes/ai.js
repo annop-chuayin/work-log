@@ -8,6 +8,7 @@ import {
   summarizeWorkItems,
 } from '../services/aiService.js';
 import { clearAiUsageLogs, getAiUsageSummary } from '../services/aiUsageService.js';
+import { getUsdToThbFxInfo, updateFxMarkupPct } from '../services/fxRateService.js';
 
 const summarizeSchema = z.object({
   start_date: z.string().optional(),
@@ -24,6 +25,10 @@ const summarizeSchema = z.object({
 
 const chatSchema = z.object({
   message: z.string().min(1).max(4000),
+});
+
+const fxMarkupSchema = z.object({
+  markup_pct: z.coerce.number().min(0).max(25),
 });
 
 const stylePreviewSchema = z.object({
@@ -48,6 +53,22 @@ export async function aiRoutes(fastify, opts = {}) {
   fastify.delete('/api/ai/usage', async (request) => {
     await clearAiUsageLogs(request.user.userId);
     return { cleared: true };
+  });
+
+  fastify.get('/api/ai/fx-rate', async () => {
+    return getUsdToThbFxInfo();
+  });
+
+  fastify.post('/api/ai/fx-rate/refresh', async () => {
+    return getUsdToThbFxInfo({ forceRefresh: true });
+  });
+
+  fastify.patch('/api/ai/fx-rate', async (request, reply) => {
+    const parsed = fxMarkupSchema.safeParse(request.body || {});
+    if (!parsed.success) {
+      return reply.code(400).send({ error: 'FX Markup % ต้องเป็นตัวเลขระหว่าง 0 ถึง 25' });
+    }
+    return updateFxMarkupPct(parsed.data.markup_pct, { updatedBy: request.user.userId });
   });
 
   fastify.post('/api/ai/summarize', async (request, reply) => {

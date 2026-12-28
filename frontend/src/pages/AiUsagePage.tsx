@@ -13,7 +13,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { api } from '../api/client';
-import type { AiUsageSummaryResponse } from '../types';
+import type { AiUsageSummaryResponse, FxRateInfo } from '../types';
 import { GatewayKeysModal } from '../components/GatewayKeysModal';
 import {
   formatThb,
@@ -31,6 +31,23 @@ const FEATURE_META: Record<string, { label: string; cls: string }> = {
   grafana_webhook: { label: 'Grafana Webhook', cls: 'bg-rose-50 text-rose-700 border-rose-200' },
   ai_gateway: { label: 'AI Gateway', cls: 'bg-violet-50 text-violet-700 border-violet-200' },
 };
+
+const FX_SOURCE_LABELS: Record<string, string> = {
+  frankfurter: 'Frankfurter v2',
+  currencyfreaks_open: 'Open Rates',
+  env_fallback: 'ค่าเริ่มต้นระบบ',
+};
+
+function formatShortDateTh(dateStr: string | null) {
+  if (!dateStr) return 'ไม่ระบุวันที่';
+  const d = new Date(`${dateStr.slice(0, 10)}T00:00:00+07:00`);
+  if (Number.isNaN(d.getTime())) return dateStr;
+  return d.toLocaleDateString('th-TH', {
+    day: 'numeric',
+    month: 'short',
+    year: '2-digit',
+  });
+}
 
 function formatDateTimeTh(iso: string) {
   const d = new Date(iso);
@@ -56,6 +73,18 @@ export const AiUsagePage: React.FC<AiUsagePageProps> = ({
   const [feature, setFeature] = useState('');
   const [thbRate, setThbRate] = useState<number>(() => getSavedThbRate(35));
   const [rateInput, setRateInput] = useState<string>(() => String(getSavedThbRate(35)));
+  const [isManualRate, setIsManualRate] = useState<boolean>(() => {
+    try {
+      return Boolean(localStorage.getItem(THB_RATE_STORAGE_KEY));
+    } catch {
+      return false;
+    }
+  });
+  const [fxInfo, setFxInfo] = useState<FxRateInfo | null>(null);
+  const [markupInput, setMarkupInput] = useState<string>('2.5');
+  const [refreshingFx, setRefreshingFx] = useState(false);
+  const [savingMarkup, setSavingMarkup] = useState(false);
+  const [fxNotice, setFxNotice] = useState<string | null>(null);
   const [data, setData] = useState<AiUsageSummaryResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [showPricing, setShowPricing] = useState(false);
@@ -70,9 +99,14 @@ export const AiUsagePage: React.FC<AiUsagePageProps> = ({
         limit: 120,
       });
       setData(res);
+      if (res.fx_rate) {
+        setFxInfo(res.fx_rate);
+        setMarkupInput(String(res.fx_rate.markup_pct));
+      }
       if (!localStorage.getItem(THB_RATE_STORAGE_KEY) && res.usd_to_thb_rate > 0) {
         setThbRate(res.usd_to_thb_rate);
-        setRateInput(String(res.usd_to_thb_rate));
+        setRateInput(res.usd_to_thb_rate.toFixed(2));
+        setIsManualRate(false);
       }
     } finally {
       setLoading(false);
@@ -88,11 +122,70 @@ export const AiUsagePage: React.FC<AiUsagePageProps> = ({
     const n = Number(val);
     if (Number.isFinite(n) && n > 0 && n < 200) {
       setThbRate(n);
+      setIsManualRate(true);
       try {
         localStorage.setItem(THB_RATE_STORAGE_KEY, String(n));
       } catch {
         // Ignore storage error
       }
+    }
+  };
+
+  const handleUseAutoRate = (nextFx?: FxRateInfo | null) => {
+    const info = nextFx || fxInfo;
+    try {
+      localStorage.removeItem(THB_RATE_STORAGE_KEY);
+    } catch {
+      // Ignore storage error
+    }
+    setIsManualRate(false);
+    if (info && info.effective_rate > 0) {
+      setThbRate(info.effective_rate);
+      setRateInput(info.effective_rate.toFixed(2));
+    }
+  };
+
+  const handleRefreshFx = async () => {
+    setRefreshingFx(true);
+    setFxNotice(null);
+    try {
+      const updated = await api.refreshFxRate();
+      setFxInfo(updated);
+      setMarkupInput(String(updated.markup_pct));
+      if (!isManualRate) {
+        setThbRate(updated.effective_rate);
+        setRateInput(updated.effective_rate.toFixed(2));
+      }
+      setFxNotice(
+        updated.stale
+          ? 'ดึงเรทล่าสุดไม่สำเร็จ กำลังใช้ค่าแคชเดิม'
+          : `อัปเดตเรทเป็น ฿${updated.base_rate.toFixed(2)} (รวมเผื่อบัตร ฿${updated.effective_rate.toFixed(2)})`
+      );
+    } catch (err) {
+      setFxNotice(err instanceof Error ? err.message : 'ดึงค่าเงินไม่สำเร็จ');
+    } finally {
+      setRefreshingFx(false);
+    }
+  };
+
+  const handleSaveMarkup = async () => {
+    const n = Number(markupInput);
+    if (!Number.isFinite(n) || n < 0 || n > 25) {
+      setFxNotice('FX Markup % ต้องอยู่ระหว่าง 0 ถึง 25');
+      return;
+    }
+    setSavingMarkup(true);
+    setFxNotice(null);
+    try {
+      const updated = await api.updateFxMarkup(n);
+      setFxInfo(updated);
+      setMarkupInput(String(updated.markup_pct));
+      handleUseAutoRate(updated);
+      setFxNotice(`บันทึกค่าเผื่อบัตร +${updated.markup_pct}% เรียบร้อย (เรทใช้งาน ฿${updated.effective_rate.toFixed(2)}/USD)`);
+    } catch (err) {
+      setFxNotice(err instanceof Error ? err.message : 'บันทึก Markup ไม่สำเร็จ');
+    } finally {
+      setSavingMarkup(false);
     }
   };
 
@@ -207,6 +300,74 @@ export const AiUsagePage: React.FC<AiUsagePageProps> = ({
           </label>
         </div>
       </div>
+
+      {/* Auto FX Rate Bar (Frankfurter v2 + Daily Cache + FX Markup %) */}
+      {fxInfo && (
+        <div className="bg-slate-50/90 border border-slate-200 rounded-xl px-3.5 py-2.5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5 text-xs">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-slate-700">
+            <span className="font-semibold text-slate-900">
+              เรทกลาง: <span className="font-mono">฿{fxInfo.base_rate.toFixed(2)}</span> / USD
+            </span>
+            <span className="text-slate-500">
+              {FX_SOURCE_LABELS[fxInfo.source] || fxInfo.source} &bull;{' '}
+              {fxInfo.rate_date ? `เรทวันที่ ${formatShortDateTh(fxInfo.rate_date)}` : 'ค่าเริ่มต้น'}
+              {fxInfo.stale && (
+                <span className="ml-1.5 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-medium">
+                  แคชเดิม
+                </span>
+              )}
+            </span>
+            {isManualRate && (
+              <button
+                type="button"
+                onClick={() => handleUseAutoRate()}
+                className="px-2 py-0.5 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-700 text-[10px] font-semibold hover:bg-indigo-100"
+              >
+                กำลังใช้เรทกำหนดเอง • กลับเป็นอัตโนมัติ
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-[11px] text-slate-600">
+              <span className="whitespace-nowrap">เผื่อค่าบัตร (FX Markup)</span>
+              <input
+                type="number"
+                step="0.1"
+                min="0"
+                max="25"
+                value={markupInput}
+                onChange={(e) => setMarkupInput(e.target.value)}
+                className="w-14 rounded border border-slate-200 px-1.5 py-0.5 text-base sm:text-xs font-mono text-right text-slate-900"
+              />
+              <span>%</span>
+            </label>
+            <button
+              type="button"
+              disabled={savingMarkup}
+              onClick={handleSaveMarkup}
+              className="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white text-[11px] font-medium"
+            >
+              {savingMarkup ? 'กำลังบันทึก...' : 'บันทึก %'}
+            </button>
+            <button
+              type="button"
+              disabled={refreshingFx}
+              onClick={handleRefreshFx}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-50 text-slate-700 text-[11px] font-medium"
+              title="ดึงค่าเงิน USD/THB ล่าสุดจาก Frankfurter v2"
+            >
+              <RefreshCw className={`w-3 h-3 ${refreshingFx ? 'animate-spin' : ''}`} />
+              <span>อัปเดตเรท</span>
+            </button>
+          </div>
+        </div>
+      )}
+      {fxNotice && (
+        <p className="text-[11px] text-indigo-700 bg-indigo-50/70 border border-indigo-200 rounded-lg px-3 py-1.5">
+          {fxNotice}
+        </p>
+      )}
 
       {/* KPI Cards (2x2 on iPhone, 4 cols on Desktop) */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">

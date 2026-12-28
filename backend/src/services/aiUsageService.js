@@ -1,5 +1,6 @@
 import { query, queryOne } from '../db/index.js';
 import { env } from '../config/env.js';
+import { getUsdToThbFxInfo } from './fxRateService.js';
 
 export const MODEL_PRICING_PER_1M_USD = [
   { prefix: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash', input: 0.75, output: 3.75, cached: 0.075 },
@@ -306,8 +307,11 @@ export async function getAiUsageSummary(
   const projectedMonthlyUsd =
     activeDays > 0 ? Number(((totalCostUsd / denomDays) * 30).toFixed(6)) : 0;
 
+  const fxInfo = await getUsdToThbFxInfo();
+
   return {
-    usd_to_thb_rate: env.usdToThbRate,
+    usd_to_thb_rate: fxInfo.effective_rate,
+    fx_rate: fxInfo,
     kpis: {
       total_requests: Number(totals?.total_requests || 0),
       success_requests: Number(totals?.success_requests || 0),
