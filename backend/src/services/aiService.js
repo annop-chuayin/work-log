@@ -13,6 +13,13 @@ import {
   formatLeaveSummaryLine,
   listLeaves,
 } from './leaveService.js';
+import {
+  HOLIDAY_TYPES,
+  createHoliday,
+  deleteHolidaysByDate,
+  formatHolidaySummaryLine,
+  listHolidays,
+} from './holidayService.js';
 import { getUserGeminiClient } from './userService.js';
 import {
   buildChatQuerySystemInstruction,
@@ -220,7 +227,7 @@ const CHAT_STEP1_SCHEMA = {
   properties: {
     intent: {
       type: Type.STRING,
-      enum: ['QUERY', 'LOG_WORK', 'LOG_LEAVE', 'CANCEL_LEAVE', 'QUERY_LEAVE'],
+      enum: ['QUERY', 'LOG_WORK', 'LOG_LEAVE', 'CANCEL_LEAVE', 'QUERY_LEAVE', 'LOG_HOLIDAY', 'CANCEL_HOLIDAY', 'QUERY_HOLIDAY'],
     },
     query_filters: {
       type: Type.OBJECT,
@@ -284,6 +291,31 @@ const CHAT_STEP1_SCHEMA = {
         required: ['leave_date'],
       },
     },
+    holiday_items: {
+      type: Type.ARRAY,
+      nullable: true,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          holiday_date: { type: Type.STRING },
+          name: { type: Type.STRING },
+          holiday_type: { type: Type.STRING, enum: HOLIDAY_TYPES },
+          note: { type: Type.STRING, nullable: true },
+        },
+        required: ['holiday_date', 'name', 'holiday_type'],
+      },
+    },
+    cancel_holidays: {
+      type: Type.ARRAY,
+      nullable: true,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          holiday_date: { type: Type.STRING },
+        },
+        required: ['holiday_date'],
+      },
+    },
   },
   required: ['intent'],
 };
@@ -326,6 +358,17 @@ ${categoryListText}
 1. ระบุวันที่ต้องการยกเลิกใน cancel_leaves (YYYY-MM-DD) และใส่ scope เฉพาะเมื่อผู้ใช้ระบุชัดเจน (เช่น ยกเลิกลาครึ่งบ่าย) หากไม่ระบุให้ scope เป็น null เพื่อยกเลิกวันลาทั้งหมดของวันนั้น
 
 กฎสำหรับ intent = "QUERY_LEAVE" (เมื่อผู้ใช้ถามดูประวัติวันลา เช่น เดือนนี้ลาไปกี่วัน / ลาวันไหนบ้าง):
+1. แปลงช่วงเวลาที่ถามเป็น query_filters.start_date และ query_filters.end_date (YYYY-MM-DD)
+
+กฎสำคัญสำหรับ intent = "LOG_HOLIDAY" (เมื่อผู้ใช้แจ้ง "วันหยุด" เช่น วันหยุดนักขัตฤกษ์ / วันหยุดบริษัท / หยุดปีใหม่ / หยุดกะก่อน / หยุดกะหลัง — ไม่ใช่วันลาส่วนตัว!):
+1. เลือก holiday_type ให้ตรงที่สุด: "public" (วันหยุดนักขัตฤกษ์/ราชการ), "company" (วันหยุดพิเศษบริษัท/หยุดสิ้นปี), "shift_off" (วันหยุดกะสลับ เช่น กะหยุดก่อน/กะหยุดหลัง/หยุดชดเชยสลับเวร)
+2. หากหยุดหลายวันติดกัน (เช่น 31 ธ.ค. - 2 ม.ค.) ให้แตกออกเป็นวันละ 1 object ใน holiday_items โดยระบุ holiday_date (YYYY-MM-DD), name (ชื่อวันหยุดสั้นกระชับ) และ note (ถ้ามี)
+3. หมายเหตุ: หากผู้ใช้บอกว่า "ลาพักร้อน/ลาป่วย/ลากิจ/WFH" ให้ใช้ LOG_LEAVE แทนเสมอ (ห้ามปนกับ LOG_HOLIDAY)
+
+กฎสำหรับ intent = "CANCEL_HOLIDAY" (เมื่อผู้ใช้ขอยกเลิก/ลบวันหยุดที่บันทึกไว้):
+1. ระบุวันที่ต้องการยกเลิกใน cancel_holidays (YYYY-MM-DD)
+
+กฎสำหรับ intent = "QUERY_HOLIDAY" (เมื่อผู้ใช้ถามดูวันหยุด เช่น ปีนี้มีวันหยุดอะไรบ้าง / เดือนหน้าหยุดวันไหน):
 1. แปลงช่วงเวลาที่ถามเป็น query_filters.start_date และ query_filters.end_date (YYYY-MM-DD)
 
 กฎสำคัญมากสำหรับ intent = "LOG_WORK":
@@ -464,6 +507,96 @@ ${sanitizeText(message)}
       intent: 'QUERY_LEAVE',
       queried_leaves: leaves,
       answer_markdown: `พบประวัติวันลา ${leaves.length} รายการ (${startDate}${endDate ? ` → ${endDate}` : ' เป็นต้นไป'}):\n${lines.join('\n')}`,
+      usage: aggregateUsageSummaries([step1Usage]),
+    };
+  }
+
+  if (parsed.intent === 'LOG_HOLIDAY') {
+    const rawHolidays = Array.isArray(parsed.holiday_items) ? parsed.holiday_items : [];
+    if (rawHolidays.length === 0) {
+      return {
+        intent: 'LOG_HOLIDAY',
+        created_holidays: [],
+        answer_markdown:
+          'ยังไม่พบวันที่หรือชื่อวันหยุดที่ต้องการบันทึกครับ ลองพิมพ์เช่น "31 ธ.ค. - 2 ม.ค. หยุดปีใหม่ (กะหยุดก่อน)" หรือ "พรุ่งนี้หยุดนักขัตฤกษ์" ได้เลย',
+        usage: aggregateUsageSummaries([step1Usage]),
+      };
+    }
+
+    const createdHolidays = [];
+    for (const entry of rawHolidays) {
+      const hDate = /^\d{4}-\d{2}-\d{2}$/.test(entry.holiday_date || '')
+        ? entry.holiday_date
+        : today;
+      const { holiday } = await createHoliday(userId, {
+        holiday_date: hDate,
+        name: entry.name || 'วันหยุด',
+        holiday_type: entry.holiday_type || 'company',
+        note: entry.note || null,
+        source: 'chat',
+      });
+      createdHolidays.push(holiday);
+    }
+
+    const lines = createdHolidays.map((h, idx) => `${idx + 1}. ${formatHolidaySummaryLine(h)}`);
+    return {
+      intent: 'LOG_HOLIDAY',
+      created_holidays: createdHolidays,
+      answer_markdown: `บันทึกวันหยุดลงปฏิทินบัญชีของคุณเรียบร้อยแล้ว ${createdHolidays.length} วัน (แยกจากวันลาส่วนตัว):\n${lines.join('\n')}`,
+      usage: aggregateUsageSummaries([step1Usage]),
+    };
+  }
+
+  if (parsed.intent === 'CANCEL_HOLIDAY') {
+    const targets = Array.isArray(parsed.cancel_holidays) ? parsed.cancel_holidays : [];
+    const deletedHolidays = [];
+    for (const t of targets) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(t.holiday_date || '')) continue;
+      const removed = await deleteHolidaysByDate(userId, t.holiday_date);
+      deletedHolidays.push(...removed);
+    }
+
+    if (deletedHolidays.length === 0) {
+      return {
+        intent: 'CANCEL_HOLIDAY',
+        deleted_holidays: [],
+        answer_markdown: 'ไม่พบรายการวันหยุดในวันที่ระบุครับ',
+        usage: aggregateUsageSummaries([step1Usage]),
+      };
+    }
+
+    const lines = deletedHolidays.map((h, idx) => `${idx + 1}. ${formatHolidaySummaryLine(h)}`);
+    return {
+      intent: 'CANCEL_HOLIDAY',
+      deleted_holidays: deletedHolidays,
+      answer_markdown: `ยกเลิกวันหยุดเรียบร้อยแล้ว ${deletedHolidays.length} วัน:\n${lines.join('\n')}`,
+      usage: aggregateUsageSummaries([step1Usage]),
+    };
+  }
+
+  if (parsed.intent === 'QUERY_HOLIDAY') {
+    const startDate = parsed.query_filters?.start_date || `${today.slice(0, 7)}-01`;
+    const endDate = parsed.query_filters?.end_date || null;
+    const holidays = await listHolidays(userId, {
+      start_date: startDate,
+      end_date: endDate,
+      limit: 100,
+    });
+
+    if (holidays.length === 0) {
+      return {
+        intent: 'QUERY_HOLIDAY',
+        queried_holidays: [],
+        answer_markdown: `ไม่พบรายการวันหยุดในช่วง ${startDate}${endDate ? ` ถึง ${endDate}` : ' เป็นต้นไป'} ครับ`,
+        usage: aggregateUsageSummaries([step1Usage]),
+      };
+    }
+
+    const lines = holidays.map((h, idx) => `${idx + 1}. ${formatHolidaySummaryLine(h)}`);
+    return {
+      intent: 'QUERY_HOLIDAY',
+      queried_holidays: holidays,
+      answer_markdown: `พบรายการวันหยุด ${holidays.length} วัน (${startDate}${endDate ? ` → ${endDate}` : ' เป็นต้นไป'}):\n${lines.join('\n')}`,
       usage: aggregateUsageSummaries([step1Usage]),
     };
   }

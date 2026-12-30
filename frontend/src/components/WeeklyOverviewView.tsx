@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  CalendarHeart,
   CalendarOff,
   CalendarRange,
   Check,
@@ -27,11 +28,31 @@ import {
 import { api } from '../api/client';
 import type {
   CalendarWorkItem,
+  HolidayType,
   PolishedDay,
+  UserHolidayItem,
   UserLeaveItem,
   WeeklyOverviewResponse,
   WeeklyPolishedReport,
 } from '../types';
+
+const HOLIDAY_TYPE_BADGE: Record<HolidayType, { label: string; pill: string; badge: string }> = {
+  public: {
+    label: 'นักขัตฤกษ์',
+    pill: 'bg-rose-50 border border-rose-200 text-rose-800',
+    badge: 'bg-rose-100 text-rose-800',
+  },
+  company: {
+    label: 'หยุดบริษัท',
+    pill: 'bg-orange-50 border border-orange-200 text-orange-800',
+    badge: 'bg-orange-100 text-orange-800',
+  },
+  shift_off: {
+    label: 'หยุดกะสลับ',
+    pill: 'bg-fuchsia-50 border border-fuchsia-200 text-fuchsia-800',
+    badge: 'bg-fuchsia-100 text-fuchsia-800',
+  },
+};
 import { exportWeeklyReportPng } from '../utils/exportWeeklyReportPng';
 
 interface WeeklyOverviewViewProps {
@@ -476,6 +497,7 @@ export const WeeklyOverviewView: React.FC<WeeklyOverviewViewProps> = ({
           collapsedProjects: string[];
           spanVisible: CalendarWorkItem[];
           leaves: UserLeaveItem[];
+          holidays: UserHolidayItem[];
         }>,
         leavesByDate: new Map<string, UserLeaveItem[]>(),
         totalLeavesCount: 0,
@@ -514,6 +536,7 @@ export const WeeklyOverviewView: React.FC<WeeklyOverviewViewProps> = ({
         collapsedProjects: compactInfo.collapsedProjects,
         spanVisible,
         leaves: day.leaves || [],
+        holidays: day.holidays || [],
       };
     });
 
@@ -1558,6 +1581,8 @@ export const WeeklyOverviewView: React.FC<WeeklyOverviewViewProps> = ({
                 const hasAnyWork = displayItems.length > 0 || day.spanVisible.length > 0;
                 const dayLeaves = showLeaves ? day.leaves : [];
                 const hasLeaves = dayLeaves.length > 0;
+                const dayHolidays = day.holidays || [];
+                const hasHolidays = dayHolidays.length > 0;
                 const timelineBlocks = buildChronologicalDayBlocks(displayItems, dayLeaves);
 
                 return (
@@ -1568,6 +1593,8 @@ export const WeeklyOverviewView: React.FC<WeeklyOverviewViewProps> = ({
                         ? 'bg-white border-indigo-300 ring-1 ring-indigo-100'
                         : hasAnyWork
                         ? 'bg-white border-slate-200'
+                        : hasHolidays
+                        ? 'bg-rose-50/30 border-rose-200/90'
                         : hasLeaves
                         ? 'bg-white border-sky-200/90'
                         : 'bg-slate-50/70 border-slate-200/80'
@@ -1579,6 +1606,8 @@ export const WeeklyOverviewView: React.FC<WeeklyOverviewViewProps> = ({
                         className={`sm:w-40 shrink-0 px-3.5 py-2.5 sm:py-3.5 border-b sm:border-b-0 sm:border-r border-slate-100 flex sm:flex-col items-center sm:items-start justify-between sm:justify-start gap-1 ${
                           hasAnyWork
                             ? 'border-l-4 border-l-indigo-500'
+                            : hasHolidays
+                            ? 'border-l-4 border-l-rose-400'
                             : hasLeaves
                             ? 'border-l-4 border-l-sky-400'
                             : 'border-l-4 border-l-slate-300'
@@ -1591,7 +1620,7 @@ export const WeeklyOverviewView: React.FC<WeeklyOverviewViewProps> = ({
                                 ? 'text-indigo-700'
                                 : hasAnyWork
                                 ? 'text-slate-900'
-                                : hasLeaves
+                                : hasHolidays || hasLeaves
                                 ? 'text-slate-700'
                                 : 'text-slate-400'
                             }`}
@@ -1614,12 +1643,32 @@ export const WeeklyOverviewView: React.FC<WeeklyOverviewViewProps> = ({
 
                       {/* Right Work Items */}
                       <div className="flex-1 p-3 sm:p-3.5 space-y-2">
-                        {!hasAnyWork && !hasLeaves ? (
+                        {!hasAnyWork && !hasLeaves && !hasHolidays ? (
                           <p className="text-xs text-slate-400 py-1">
                             — ไม่มีรายการบันทึกงานในวันนี้ —
                           </p>
                         ) : (
                           <>
+                            {hasHolidays && (
+                              <div className="flex flex-wrap gap-1.5">
+                                {dayHolidays.map((hl) => {
+                                  const hst = HOLIDAY_TYPE_BADGE[hl.holiday_type] || HOLIDAY_TYPE_BADGE.public;
+                                  return (
+                                    <div
+                                      key={`wk-hl-${hl.id}`}
+                                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium ${hst.pill}`}
+                                      title={hl.note || hst.label}
+                                    >
+                                      <CalendarHeart className="w-3.5 h-3.5 shrink-0" />
+                                      <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${hst.badge}`}>
+                                        {hst.label}
+                                      </span>
+                                      <span>{hl.name}</span>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            )}
                             {timelineBlocks.map((block, bIdx) => {
                               if (block.kind === 'leaves') {
                                 return (

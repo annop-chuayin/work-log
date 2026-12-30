@@ -1,5 +1,6 @@
 import { query, queryOne } from '../db/index.js';
 import { listLeaves } from './leaveService.js';
+import { listHolidays } from './holidayService.js';
 
 const DEFAULT_MAX_SPAN_DAYS = 7;
 
@@ -326,6 +327,7 @@ export async function getWorkCalendar(
       exact_items: [],
       span_items: [],
       leaves: [],
+      holidays: [],
     });
   }
 
@@ -372,6 +374,24 @@ export async function getWorkCalendar(
     }
   }
 
+  let monthHolidays = [];
+  try {
+    monthHolidays = await listHolidays(uid, {
+      start_date: monthStart,
+      end_date: monthEnd,
+      limit: 200,
+    });
+    for (const h of monthHolidays) {
+      const bucket = daysMap.get(h.holiday_date);
+      if (bucket) {
+        if (!bucket.holidays) bucket.holidays = [];
+        bucket.holidays.push(h);
+      }
+    }
+  } catch {
+    monthHolidays = [];
+  }
+
   return {
     month: targetMonth,
     month_start: monthStart,
@@ -381,6 +401,7 @@ export async function getWorkCalendar(
     days: Array.from(daysMap.values()),
     items: calendarItems,
     leaves: monthLeaves,
+    holidays: monthHolidays,
   };
 }
 
@@ -462,6 +483,7 @@ export async function getWeeklyOverview(
       exact_items: [],
       span_items: [],
       leaves: [],
+      holidays: [],
     });
   }
 
@@ -515,6 +537,24 @@ export async function getWeeklyOverview(
     }
   } catch {
     weekLeaves = [];
+  }
+
+  let weekHolidays = [];
+  try {
+    weekHolidays = await listHolidays(uid, {
+      start_date: mondayIso,
+      end_date: sundayIso,
+      limit: 100,
+    });
+    for (const h of weekHolidays) {
+      const bucket = fullDaysMap.get(h.holiday_date);
+      if (bucket) {
+        if (!bucket.holidays) bucket.holidays = [];
+        bucket.holidays.push(h);
+      }
+    }
+  } catch {
+    weekHolidays = [];
   }
 
   const sundayBucket = fullDaysMap.get(sundayIso);
@@ -625,6 +665,7 @@ export async function getWeeklyOverview(
     days: visibleDays,
     items: weekItems,
     leaves: weekLeaves.filter((l) => l.leave_date <= weekEnd),
+    holidays: weekHolidays.filter((h) => h.holiday_date <= weekEnd),
     weekly_digest: weeklyDigest,
     polished_report: polishedReport,
   };

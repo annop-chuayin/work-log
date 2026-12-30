@@ -151,6 +151,11 @@ export const AnalyticsPage: React.FC = () => {
     await loadCalendar();
   };
 
+  const handleDeleteHoliday = async (holidayId: number) => {
+    await api.deleteHoliday(holidayId);
+    await Promise.all([loadCalendar(), loadWeekly()]);
+  };
+
   const handleExportAnnual = async () => {
     setExporting(true);
     setExportMessage(null);
@@ -385,6 +390,7 @@ export const AnalyticsPage: React.FC = () => {
             onSelectDate={setSelectedDate}
             onUpdateStartedDate={handleUpdateStartedDate}
             onDeleteLeave={handleDeleteLeave}
+            onDeleteHoliday={handleDeleteHoliday}
           />
         )}
       </div>

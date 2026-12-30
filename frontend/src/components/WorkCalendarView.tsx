@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   Calendar as CalendarIcon,
+  CalendarHeart,
   CalendarOff,
   ChevronLeft,
   ChevronRight,
@@ -14,6 +15,7 @@ import {
 import type {
   CalendarDayBucket,
   CalendarWorkItem,
+  HolidayType,
   LeaveScope,
   LeaveType,
   WorkCalendarResponse,
@@ -59,6 +61,27 @@ const LEAVE_SCOPE_SHORT: Record<LeaveScope, string> = {
   hourly: 'ชม.',
 };
 
+const HOLIDAY_STYLE: Record<HolidayType, { label: string; short: string; pill: string; badge: string }> = {
+  public: {
+    label: 'วันหยุดนักขัตฤกษ์',
+    short: 'นักขัตฯ',
+    pill: 'bg-rose-50 border border-rose-200 text-rose-800',
+    badge: 'bg-rose-100 text-rose-800',
+  },
+  company: {
+    label: 'วันหยุดบริษัท',
+    short: 'หยุดบริษัท',
+    pill: 'bg-orange-50 border border-orange-200 text-orange-800',
+    badge: 'bg-orange-100 text-orange-800',
+  },
+  shift_off: {
+    label: 'วันหยุดกะสลับ',
+    short: 'หยุดกะ',
+    pill: 'bg-fuchsia-50 border border-fuchsia-200 text-fuchsia-800',
+    badge: 'bg-fuchsia-100 text-fuchsia-800',
+  },
+};
+
 interface WorkCalendarViewProps {
   calendar: WorkCalendarResponse | null;
   loading: boolean;
@@ -70,6 +93,7 @@ interface WorkCalendarViewProps {
   onSelectDate: (date: string) => void;
   onUpdateStartedDate: (itemId: number, startedDate: string | null) => Promise<void>;
   onDeleteLeave?: (leaveId: number) => Promise<void>;
+  onDeleteHoliday?: (holidayId: number) => Promise<void>;
 }
 
 const WEEKDAYS = ['อา.', 'จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.'];
@@ -115,9 +139,11 @@ export const WorkCalendarView: React.FC<WorkCalendarViewProps> = ({
   onSelectDate,
   onUpdateStartedDate,
   onDeleteLeave,
+  onDeleteHoliday,
 }) => {
   const [editingStartId, setEditingStartId] = useState<number | null>(null);
   const [deletingLeaveId, setDeletingLeaveId] = useState<number | null>(null);
+  const [deletingHolidayId, setDeletingHolidayId] = useState<number | null>(null);
   const [draftStartDate, setDraftStartDate] = useState('');
   const [savingStart, setSavingStart] = useState(false);
 
@@ -158,7 +184,7 @@ export const WorkCalendarView: React.FC<WorkCalendarViewProps> = ({
               ปฏิทินการทำงาน — {formatThaiMonthHeader(month)}
             </h2>
             <p className="text-xs text-slate-500">
-              แถบทึบ = วันทำงาน/Commit จริง &bull; แถบเส้นประ = งานต่อเนื่อง &bull; ป้ายสีอ่อน = วันลา/WFH
+              แถบทึบ = วันทำงาน/Commit จริง &bull; แถบเส้นประ = งานต่อเนื่อง &bull; ป้ายสีอ่อน = วันหยุด/วันลา/WFH
             </p>
           </div>
         </div>
@@ -245,9 +271,11 @@ export const WorkCalendarView: React.FC<WorkCalendarViewProps> = ({
                   className={`min-h-[82px] sm:min-h-[104px] rounded-lg border p-1.5 text-left flex flex-col gap-1 transition ${
                     isSelected
                       ? 'border-indigo-500 ring-2 ring-indigo-200 bg-indigo-50/30'
-                      : day.is_weekend
-                        ? 'border-slate-200/70 bg-slate-50/90 hover:border-slate-300'
-                        : 'border-slate-200 bg-white hover:border-slate-300'
+                      : (day.holidays || []).length > 0
+                        ? 'border-rose-200/90 bg-rose-50/45 hover:border-rose-300'
+                        : day.is_weekend
+                          ? 'border-slate-200/70 bg-slate-50/90 hover:border-slate-300'
+                          : 'border-slate-200 bg-white hover:border-slate-300'
                   }`}
                 >
                   <div className="flex items-center justify-between w-full">
@@ -266,6 +294,18 @@ export const WorkCalendarView: React.FC<WorkCalendarViewProps> = ({
                   </div>
 
                   <div className="space-y-1 w-full overflow-hidden">
+                    {(day.holidays || []).slice(0, 2).map((hl) => {
+                      const hst = HOLIDAY_STYLE[hl.holiday_type] || HOLIDAY_STYLE.public;
+                      return (
+                        <div
+                          key={`cal-hl-${hl.id}`}
+                          title={`${hst.label}: ${hl.name}${hl.note ? ` — ${hl.note}` : ''}`}
+                          className={`truncate rounded px-1.5 py-0.5 text-[10px] leading-tight font-medium ${hst.pill}`}
+                        >
+                          {hl.name}
+                        </div>
+                      );
+                    })}
                     {(day.leaves || []).slice(0, 2).map((lv) => {
                       const st = LEAVE_STYLE[lv.leave_type] || LEAVE_STYLE.other;
                       const scopeText =
@@ -335,10 +375,51 @@ export const WorkCalendarView: React.FC<WorkCalendarViewProps> = ({
 
               {activeDayBucket.exact_items.length === 0 &&
               activeDayBucket.span_items.length === 0 &&
+              (!activeDayBucket.holidays || activeDayBucket.holidays.length === 0) &&
               (!activeDayBucket.leaves || activeDayBucket.leaves.length === 0) ? (
                 <p className="text-xs text-slate-500">ไม่มีรายการงานในวันนี้</p>
               ) : (
                 <div className="space-y-2">
+                  {(activeDayBucket.holidays || []).map((hl) => {
+                    const hst = HOLIDAY_STYLE[hl.holiday_type] || HOLIDAY_STYLE.public;
+                    return (
+                      <div
+                        key={`detail-hl-${hl.id}`}
+                        className={`rounded-lg p-3 flex flex-wrap items-start justify-between gap-2 ${hst.pill}`}
+                      >
+                        <div className="space-y-1 min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                            <CalendarHeart className="w-3.5 h-3.5 shrink-0" />
+                            <span className={`px-2 py-0.5 rounded-full font-semibold ${hst.badge}`}>
+                              {hst.label}
+                            </span>
+                            <span className="font-semibold text-xs">{hl.name}</span>
+                          </div>
+                          {hl.note && <p className="text-xs opacity-90">{hl.note}</p>}
+                        </div>
+                        {onDeleteHoliday && (
+                          <button
+                            type="button"
+                            disabled={deletingHolidayId === hl.id}
+                            onClick={async () => {
+                              if (!window.confirm('ต้องการลบรายการวันหยุดนี้ใช่หรือไม่?')) return;
+                              setDeletingHolidayId(hl.id);
+                              try {
+                                await onDeleteHoliday(hl.id);
+                              } finally {
+                                setDeletingHolidayId(null);
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white/80 hover:bg-white border border-current/20 text-xs font-medium shrink-0"
+                            title="ลบวันหยุดนี้"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            ลบ
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
                   {[
                     ...(activeDayBucket.leaves || []).map((lv, idx) => ({
                       kind: 'leave' as const,

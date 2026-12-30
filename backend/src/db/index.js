@@ -337,6 +337,20 @@ export async function initDatabase(connectionString = env.databaseUrl, options =
     );
     CREATE INDEX IF NOT EXISTS idx_user_leaves_user_date ON user_leaves(user_id, leave_date);
 
+    CREATE TABLE IF NOT EXISTS user_holidays (
+      id SERIAL PRIMARY KEY,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      holiday_date VARCHAR(10) NOT NULL,
+      name VARCHAR(120) NOT NULL,
+      holiday_type VARCHAR(20) NOT NULL DEFAULT 'company' CHECK (holiday_type IN ('public', 'company', 'shift_off')),
+      note TEXT,
+      source VARCHAR(24) NOT NULL DEFAULT 'chat',
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      UNIQUE (user_id, holiday_date)
+    );
+    CREATE INDEX IF NOT EXISTS idx_user_holidays_user_date ON user_holidays(user_id, holiday_date);
+
     CREATE TABLE IF NOT EXISTS user_automation_settings (
       user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
       weekly_digest_enabled BOOLEAN NOT NULL DEFAULT FALSE,

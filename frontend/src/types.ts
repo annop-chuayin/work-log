@@ -129,8 +129,30 @@ export interface UserLeaveItem {
   updated_at: string;
 }
 
+export type HolidayType = 'public' | 'company' | 'shift_off';
+
+export interface UserHolidayItem {
+  id: number;
+  user_id: number;
+  holiday_date: string;
+  name: string;
+  holiday_type: HolidayType;
+  note: string | null;
+  source: 'chat' | 'manual';
+  created_at: string;
+  updated_at: string;
+}
+
 export interface AiChatResponse {
-  intent: 'QUERY' | 'LOG_WORK' | 'LOG_LEAVE' | 'CANCEL_LEAVE' | 'QUERY_LEAVE';
+  intent:
+    | 'QUERY'
+    | 'LOG_WORK'
+    | 'LOG_LEAVE'
+    | 'CANCEL_LEAVE'
+    | 'QUERY_LEAVE'
+    | 'LOG_HOLIDAY'
+    | 'CANCEL_HOLIDAY'
+    | 'QUERY_HOLIDAY';
   answer_markdown: string;
   applied_filters?: {
     start_date: string | null;
@@ -146,6 +168,9 @@ export interface AiChatResponse {
   created_leaves?: UserLeaveItem[];
   deleted_leaves?: UserLeaveItem[];
   queried_leaves?: UserLeaveItem[];
+  created_holidays?: UserHolidayItem[];
+  deleted_holidays?: UserHolidayItem[];
+  queried_holidays?: UserHolidayItem[];
   category_created?: boolean;
   categories_created?: string[];
   usage?: AiUsageMeta | null;
@@ -232,6 +257,7 @@ export interface CalendarDayBucket {
   exact_items: CalendarWorkItem[];
   span_items: CalendarWorkItem[];
   leaves?: UserLeaveItem[];
+  holidays?: UserHolidayItem[];
 }
 
 export interface WorkCalendarResponse {
@@ -243,6 +269,7 @@ export interface WorkCalendarResponse {
   days: CalendarDayBucket[];
   items: CalendarWorkItem[];
   leaves?: UserLeaveItem[];
+  holidays?: UserHolidayItem[];
 }
 
 export interface WeeklyDigestRecord {
@@ -311,6 +338,7 @@ export interface WeeklyOverviewResponse {
   days: CalendarDayBucket[];
   items: CalendarWorkItem[];
   leaves?: UserLeaveItem[];
+  holidays?: UserHolidayItem[];
   weekly_digest: WeeklyDigestRecord | null;
   polished_report: WeeklyPolishedReport | null;
 }

@@ -23,6 +23,7 @@ import type {
   LogMonitorPreset,
   LokiIntegrationConfig,
   UserAutomationSettings,
+  UserHolidayItem,
   UserLeaveItem,
   UserSessionsResponse,
   UserWebhookKey,
@@ -580,6 +581,45 @@ export const api = {
     }),
   deleteLeave: (id: number) =>
     request<{ deleted: boolean }>(`/api/leaves/${id}`, {
+      method: 'DELETE',
+    }),
+
+  // Holidays (per-user: public / company / shift_off)
+  listHolidays: (params?: { start_date?: string; end_date?: string; holiday_date?: string; holiday_type?: UserHolidayItem['holiday_type'] }) => {
+    const sp = new URLSearchParams();
+    if (params?.start_date) sp.set('start_date', params.start_date);
+    if (params?.end_date) sp.set('end_date', params.end_date);
+    if (params?.holiday_date) sp.set('holiday_date', params.holiday_date);
+    if (params?.holiday_type) sp.set('holiday_type', params.holiday_type);
+    const qs = sp.toString();
+    return request<{ items: UserHolidayItem[] }>(`/api/holidays${qs ? `?${qs}` : ''}`);
+  },
+  createHoliday: (payload: {
+    holiday_date: string;
+    name: string;
+    holiday_type?: UserHolidayItem['holiday_type'];
+    note?: string | null;
+    source?: 'chat' | 'manual';
+  }) =>
+    request<UserHolidayItem>('/api/holidays', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateHoliday: (
+    id: number,
+    payload: {
+      holiday_date?: string;
+      name?: string;
+      holiday_type?: UserHolidayItem['holiday_type'];
+      note?: string | null;
+    }
+  ) =>
+    request<UserHolidayItem>(`/api/holidays/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  deleteHoliday: (id: number) =>
+    request<{ deleted: boolean }>(`/api/holidays/${id}`, {
       method: 'DELETE',
     }),
 

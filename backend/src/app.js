@@ -20,6 +20,7 @@ import { analyticsRoutes } from './routes/analytics.js';
 import { notificationRoutes } from './routes/notifications.js';
 import { webhookRoutes } from './routes/webhooks.js';
 import { leaveRoutes } from './routes/leaves.js';
+import { holidayRoutes } from './routes/holidays.js';
 import { settingsRoutes } from './routes/settings.js';
 import { automationRoutes } from './routes/automation.js';
 
@@ -96,6 +97,7 @@ export async function buildApp(options = {}) {
   await fastify.register(notificationRoutes);
   await fastify.register(webhookRoutes, { aiClient: options.aiClient });
   await fastify.register(leaveRoutes);
+  await fastify.register(holidayRoutes);
   await fastify.register(settingsRoutes);
   await fastify.register(automationRoutes);
 
