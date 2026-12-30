@@ -8,6 +8,7 @@ import {
   polishWeeklyReport,
   updateSavedPolishedReport,
 } from '../services/weeklyPolishService.js';
+import { exportAnnualWorkData } from '../services/annualExportService.js';
 
 export async function analyticsRoutes(fastify, options = {}) {
   fastify.get('/api/analytics/overview', async (request) => {
@@ -77,5 +78,21 @@ export async function analyticsRoutes(fastify, options = {}) {
       include_sunday: includeSunday,
       project_id: q.project_id ? Number(q.project_id) : null,
     });
+  });
+
+  fastify.get('/api/analytics/export-annual', async (request, reply) => {
+    const q = request.query || {};
+    const includePrompt = q.include_prompt !== 'false' && q.include_prompt !== '0';
+    const result = await exportAnnualWorkData(request.user.userId, {
+      year: q.year ? Number(q.year) : new Date().getFullYear(),
+      projectId: q.project_id ? Number(q.project_id) : null,
+      format: q.format === 'json' ? 'json' : 'markdown',
+      includePrompt,
+    });
+    return reply
+      .header('Content-Type', result.contentType)
+      .header('Content-Disposition', `attachment; filename="${result.filename}"`)
+      .header('X-Worklog-Item-Count', String(result.item_count))
+      .send(result.content);
   });
 }

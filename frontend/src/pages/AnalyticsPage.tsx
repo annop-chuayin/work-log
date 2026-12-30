@@ -5,9 +5,13 @@ import {
   BarChart3,
   CalendarDays,
   CalendarRange,
+  Download,
+  FileCode2,
+  FileText,
   GitCommit,
   Loader2,
   Pin,
+  X,
 } from 'lucide-react';
 import { api } from '../api/client';
 import type {
@@ -54,6 +58,12 @@ export const AnalyticsPage: React.FC = () => {
   const [loadingCalendar, setLoadingCalendar] = useState(true);
   const [loadingWeekly, setLoadingWeekly] = useState(true);
   const [weeklyError, setWeeklyError] = useState('');
+  const [exportOpen, setExportOpen] = useState(false);
+  const [exportYear, setExportYear] = useState<number>(() => new Date().getFullYear());
+  const [exportFormat, setExportFormat] = useState<'markdown' | 'json'>('markdown');
+  const [exportIncludePrompt, setExportIncludePrompt] = useState(true);
+  const [exporting, setExporting] = useState(false);
+  const [exportMessage, setExportMessage] = useState<{ ok: boolean; text: string } | null>(null);
 
   useEffect(() => {
     api
@@ -141,6 +151,53 @@ export const AnalyticsPage: React.FC = () => {
     await loadCalendar();
   };
 
+  const handleExportAnnual = async () => {
+    setExporting(true);
+    setExportMessage(null);
+    try {
+      const sp = new URLSearchParams();
+      sp.set('year', String(exportYear));
+      sp.set('format', exportFormat);
+      sp.set('include_prompt', String(exportIncludePrompt));
+      if (projectId) sp.set('project_id', projectId);
+
+      const res = await fetch(`api/analytics/export-annual?${sp.toString()}`, {
+        credentials: 'include',
+      });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.error || `ส่งออกข้อมูลไม่สำเร็จ (${res.status})`);
+      }
+
+      const blob = await res.blob();
+      const itemCount = res.headers.get('X-Worklog-Item-Count') || '0';
+      const ext = exportFormat === 'json' ? 'json' : 'md';
+      const suffix = projectId ? `-project-${projectId}` : '';
+      const filename = `worklog-annual-${exportYear}${suffix}.${ext}`;
+
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+
+      setExportMessage({
+        ok: true,
+        text: `ดาวน์โหลด ${filename} สำเร็จ (${itemCount} รายการ)`,
+      });
+    } catch (err) {
+      setExportMessage({
+        ok: false,
+        text: err instanceof Error ? err.message : 'เกิดข้อผิดพลาดในการส่งออกข้อมูล',
+      });
+    } finally {
+      setExporting(false);
+    }
+  };
+
   const kpis = overview?.kpis;
   const gitPct =
     kpis && kpis.total_items > 0 ? Math.round((kpis.git_count / kpis.total_items) * 100) : 0;
@@ -159,6 +216,18 @@ export const AnalyticsPage: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setExportMessage(null);
+              setExportOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shadow-sm transition"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>Export รายปี (AI)</span>
+          </button>
+
           <select
             value={projectId}
             onChange={(e) => setProjectId(e.target.value)}
@@ -397,6 +466,138 @@ export const AnalyticsPage: React.FC = () => {
           )}
         </div>
       </div>
+      {exportOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-xl w-full max-w-md overflow-hidden">
+            <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200">
+              <div className="flex items-center gap-2">
+                <Download className="w-4 h-4 text-indigo-600" />
+                <h2 className="text-sm font-semibold text-slate-900">
+                  ส่งออกข้อมูลดิบทั้งปี (สำหรับ AI Pro)
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setExportOpen(false)}
+                className="p-1 rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 text-xs">
+              <p className="text-slate-600 leading-relaxed">
+                ดึงรายการงานทั้งปีพร้อม KPI จริงแยกตามโปรเจกต์และไตรมาส (Q1–Q4) สำหรับนำไปอัปโหลดให้ AI Pro สรุปต่อได้ทันที โดยไม่กินโควต้า API ในระบบ
+                {projectId && (
+                  <span className="block mt-1 font-medium text-indigo-700">
+                    * กำลังกรองเฉพาะโปรเจกต์ที่เลือกไว้ด้านบน
+                  </span>
+                )}
+              </p>
+
+              <div>
+                <label className="block font-medium text-slate-700 mb-1">เลือกปี (ค.ศ.)</label>
+                <select
+                  value={exportYear}
+                  onChange={(e) => setExportYear(Number(e.target.value))}
+                  className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm"
+                >
+                  {[0, 1, 2].map((offset) => {
+                    const y = new Date().getFullYear() - offset;
+                    return (
+                      <option key={y} value={y}>
+                        {y} (พ.ศ. {y + 543})
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block font-medium text-slate-700">รูปแบบไฟล์</label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setExportFormat('markdown')}
+                    className={`p-3 rounded-xl border text-left transition ${
+                      exportFormat === 'markdown'
+                        ? 'border-indigo-500 bg-indigo-50/70 text-indigo-900 ring-1 ring-indigo-200'
+                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5 font-semibold">
+                      <FileText className="w-3.5 h-3.5" />
+                      Markdown (.md)
+                    </div>
+                    <p className="text-[11px] text-slate-500 mt-0.5">แนะนำสำหรับวางใน AI Pro</p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setExportFormat('json')}
+                    className={`p-3 rounded-xl border text-left transition ${
+                      exportFormat === 'json'
+                        ? 'border-indigo-500 bg-indigo-50/70 text-indigo-900 ring-1 ring-indigo-200'
+                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5 font-semibold">
+                      <FileCode2 className="w-3.5 h-3.5" />
+                      JSON (.json)
+                    </div>
+                    <p className="text-[11px] text-slate-500 mt-0.5">สำหรับนำไปประมวลผลต่อ</p>
+                  </button>
+                </div>
+              </div>
+
+              {exportFormat === 'markdown' && (
+                <label className="flex items-start gap-2 p-2.5 rounded-lg bg-slate-50 border border-slate-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={exportIncludePrompt}
+                    onChange={(e) => setExportIncludePrompt(e.target.checked)}
+                    className="mt-0.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                  />
+                  <span className="text-slate-700">
+                    แนบ <strong>Prompt สรุปผู้บริหาร 3 ชั้น</strong> ไว้บนสุดของไฟล์ (อัปโหลดปุ๊บสั่ง AI สรุปได้ทันที)
+                  </span>
+                </label>
+              )}
+
+              {exportMessage && (
+                <div
+                  className={`p-2.5 rounded-lg border ${
+                    exportMessage.ok
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                      : 'bg-rose-50 border-rose-200 text-rose-700'
+                  }`}
+                >
+                  {exportMessage.text}
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setExportOpen(false)}
+                  className="px-3.5 py-2 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 font-medium"
+                >
+                  ปิด
+                </button>
+                <button
+                  type="button"
+                  disabled={exporting}
+                  onClick={handleExportAnnual}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-semibold"
+                >
+                  {exporting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+                  {exporting ? 'กำลังเตรียมไฟล์...' : 'ดาวน์โหลดไฟล์'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
